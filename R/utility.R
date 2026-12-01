@@ -201,6 +201,11 @@ get_Qf <- function(X, type, trim_quantile = 0.5, q_hat = 0, scaling = TRUE){
   q <- q_hat
   if(type == 'trim'){
     q <- floor(quantile(1:min(dim(X)), 1-trim_quantile))
+    
+    if(q <= 1){
+      warning('trim_quantile leaves no singular value to shrink, no deconfounding possible')
+      return(function(v) v)
+    }
   }
   
   # calculate deconfounding matrix
