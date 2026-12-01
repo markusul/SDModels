@@ -209,28 +209,39 @@ get_Qf <- function(X, type, trim_quantile = 0.5, q_hat = 0, scaling = TRUE){
   }
   
   # calculate deconfounding matrix
-  sv <- svd_error(X, q)
+  sv <- svd_error(X, min(q, dim(X)))
+  # singular values that are numerically zero belong to no direction of X
+  rank_X <- sum(sv$d > max(dim(X)) * .Machine$double.eps * sv$d[1])
+  if(type == 'trim' && q > rank_X){
+    warning('trim_quantile is too small for the rank of the covariates, trimming to the smallest singular value')
+    q <- rank_X
+  }
+  if(type == 'pca' && q > 0){
+    # only directions of X are removed and at least one of them is kept, 
+    # with more observations than covariates the limit is p - 1
+    q_max <- rank_X - 1
+    if(q_max < 1){
+      warning('the covariates have rank one, no deconfounding possible')
+      return(function(v) v)
+    }
+    if(q > q_max){
+      warning('q_hat is larger than the rank of the covariates minus one and is reduced')
+      q <- q_max
+    }
+  }
   Uq <- sv$u[, 1:q]
 
   switch(modes[type], 
          {#trim
            D_tilde <- sv$d[1:q]
            D_tilde <- D_tilde[q] / D_tilde
-           
-           #tau <- quantile(sv$d, trim_quantile)
-           #D_tilde <- unlist(lapply(sv$d, FUN = function(x)min(x, tau))) / sv$d
-           #D_tilde[is.na(D_tilde)] <- 1
-           #q <- sum(D_tilde != 1)
-           #D_tilde <- D_tilde[1:q]
            },
          {# pca
            if(q_hat <= 0) 
              stop("the assumed confounding dimension must be larger than zero, increase q_hat")
-           D_tilde <- rep(0, q_hat)
-           #q <- q_hat
+           D_tilde <- rep(0, q)
            }
          )
-  
   
   Qf <- function(v){
     UqV <- crossprod(Uq, v)
