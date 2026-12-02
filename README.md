@@ -14,16 +14,15 @@ overall](https://cranlogs.r-pkg.org/badges/grand-total/SDModels?color=brightgree
 Spectrally Deconfounded Models (SDModels) is a package with methods to
 screen for and analyze non-linear sparse direct effects in the presence
 of unobserved confounding using the spectral deconfounding techniques
-(Ćevid, Bühlmann, and Meinshausen (2020), Guo, Ćevid, and Bühlmann
-(2022)). These methods have been shown to be a good estimate for the
-true direct effect if we observe many covariates, e.g., high-dimensional
-settings, and we have fairly dense confounding. Even if the assumptions
-are violated, it seems like there is not much to lose, and the SDModels
-will, in general, estimate a function closer to the true one than
-classical least squares optimization. SDModels provides software for
-Spectrally Deconfounded Additive Models (SDAMs) (Scheidegger, Guo, and
-Bühlmann (2025)) and Spectrally Deconfounded Random Forests
-(SDForest)(Ulmer, Scheidegger, and Bühlmann (2025)).
+(Ćevid et al. (2020), Guo et al. (2022)). These methods have been shown
+to be a good estimate for the true direct effect if we observe many
+covariates, e.g., high-dimensional settings, and we have fairly dense
+confounding. Even if the assumptions are violated, it seems like there
+is not much to lose, and the SDModels will, in general, estimate a
+function closer to the true one than classical least squares
+optimization. SDModels provides software for Spectrally Deconfounded
+Additive Models (SDAMs) (Scheidegger et al. (2025)) and Spectrally
+Deconfounded Random Forests (SDForest)(Ulmer et al. (2026)).
 
 ![](man/figures/confModel.png)
 
@@ -102,8 +101,7 @@ model
 #> Number of active covariates:  3
 ```
 
-<div id="refs" class="references csl-bib-body hanging-indent"
-entry-spacing="0">
+<div id="refs" class="references csl-bib-body hanging-indent">
 
 <div id="ref-Cevid2020SpectralModels" class="csl-entry">
 
@@ -127,16 +125,17 @@ under hidden confounding</span>.” *The Annals of Statistics* 50 (3).
 
 Scheidegger, Cyrill, Zijian Guo, and Peter Bühlmann. 2025. “Spectral
 Deconfounding for High-Dimensional Sparse Additive Models.” *ACM / IMS
-J. Data Sci.* <https://doi.org/10.1145/3711116>.
+J. Data Sci.* (New York, NY, USA), ahead of print.
+<https://doi.org/10.1145/3711116>.
 
 </div>
 
 <div id="ref-ulmer2025spectrallydeconfoundedrandomforests"
 class="csl-entry">
 
-Ulmer, Markus, Cyrill Scheidegger, and Peter Bühlmann. 2025. “Spectrally
+Ulmer, Markus, Cyrill Scheidegger, and Peter Bühlmann. 2026. “Spectrally
 Deconfounded Random Forests.” *Journal of Computational and Graphical
-Statistics*. ASA Website.
+Statistics* 35 (2): 758–68.
 <https://doi.org/10.1080/10618600.2025.2569602>.
 
 </div>
