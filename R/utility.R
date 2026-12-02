@@ -318,7 +318,7 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
     }
   }else{
     if(!is.function(Qf)) stop('Q must be a function')
-    if(length(Qf(rnorm(n))) == n) stop('Q must map from n to n')
+    if(length(Qf(numeric(n))) != n) stop('Q must map from n to n')
   }
   
   #selection of predictors
@@ -346,6 +346,9 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
   # calculate first estimate
   E <- matrix(1, n, 1)
   E_tilde <- Qf(E)
+  if(sum(E_tilde ** 2) < .Machine$double.eps) 
+    stop('the transformation maps a constant vector to zero, no tree can be fitted, use a Qf that keeps the constant or gamma > 0')
+  
   Ue <- E_tilde / sqrt(sum(E_tilde ** 2))
   Y_tilde <- Qf(Y[boot_index])
   
