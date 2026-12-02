@@ -56,7 +56,10 @@
 #' and for \code{\link{mergeForest}}.
 #' @param leave_out_ind Indices of observations that should not be used for training.
 #' @param envs Vector of environments of class \code{factor} 
-#' which can be used for stratified tree fitting.
+#' which can be used for stratified tree fitting. 
+#' Without \code{nTree_leave_out} and \code{nTree_env} the trees are fitted as usual 
+#' and the environments are stored with the forest. \code{\link{mergeForest}} uses them 
+#' to merge forests that were fitted on the data of different environments.
 #' @param nTree_leave_out Number of trees that should be estimated while leaving
 #' one of the environments out. Results in number of environments times number of trees.
 #' @param nTree_env Number of trees that should be estimated for each environment.
@@ -88,6 +91,10 @@
 #' \item{X}{Matrix of covariates.}
 #' \item{Y}{Vector of responses.}
 #' \item{Q}{Spectral transformation.}
+#' \item{Q_args}{Arguments of the spectral transformation, if it was estimated 
+#' from all covariates. \code{\link{mergeForest}} uses them.}
+#' \item{A}{Anchor matrix, if one was used.}
+#' \item{gamma}{Strength of distributional robustness, if an anchor was used.}
 #' If \code{envs} is provided the following are also returned:
 #' \item{envs}{Vector of environments.}
 #' \item{nTree_env}{Number of trees for each environment.}
@@ -200,9 +207,10 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
     stop('envs must be a factor of length n')
   if(!is.null(envs) && !is.null(nTree_leave_out) && !is.null(nTree_env))
     stop('nTree_leave_out and nTree_env cannot be used together')
-  if(!is.null(envs) && !(all(!is.null(nTree_leave_out), sum(nTree_leave_out) > 0) | 
-                         all(!is.null(nTree_env), sum(nTree_env) > 0)))
-    stop('either nTree_leave_out or nTree_env must be provided larger than 0')
+  # without nTree_leave_out and nTree_env the environments are only stored with the forest
+  stratified <- !is.null(envs) && !is.null(c(nTree_leave_out, nTree_env))
+  if(stratified && sum(nTree_leave_out, nTree_env) <= 0)
+    stop('nTree_leave_out or nTree_env must be larger than 0')
 
   if(!is.null(A)){
     if(is.null(gamma)) stop('gamma must be provided if A is provided')
@@ -232,7 +240,7 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
     all_ind <- all_ind[-leave_out_ind]
   }
   
-  if(is.null(envs)){
+  if(!stratified){
     ind <- lapply(1:nTree, function(x)
       sample(all_ind, min(length(all_ind), max_size), replace = TRUE))
   }else{# stratified bootstrapping
@@ -361,10 +369,15 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
   oob_loss <- loss(Y, oob_predictions)
 
   if (!is.null(envs)) {
-    # Same masking, one logical matrix instead of a per-observation lapply.
-    same_env <- outer(as.character(envs), as.character(tree_env), "==")
-    keep <- if (!is.null(nTree_leave_out)) (!in_bag) & same_env
-    else                           (!in_bag) & !same_env
+    if(stratified){
+      # Same masking, one logical matrix instead of a per-observation lapply.
+      same_env <- outer(as.character(envs), as.character(tree_env), "==")
+      keep <- if (!is.null(nTree_leave_out)) (!in_bag) & same_env
+      else                           (!in_bag) & !same_env
+    }else{
+      # every tree has seen every environment of the data
+      keep <- matrix(FALSE, n, length(ind))
+    }
     
     ooEnv_mat <- pred_all
     ooEnv_mat[!keep] <- NA
@@ -398,12 +411,22 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
     output$X <- as.matrix(X)
     output$Y <- as.matrix(Y)
     output$Q <- Qf
+    # arguments of the transformation, mergeForest needs them to estimate it on joined data
+    if(is.null(predictors)){
+      output$Q_args <- list(type = Q_type, trim_quantile = trim_quantile, 
+                            q_hat = q_hat, scaling = Q_scale)
+      # the anchor transformation also needs the anchor and gamma
+      if(!is.null(A)){
+        output$A <- A
+        output$gamma <- gamma
+      }
+    }
   }
 
   if(!is.null(envs)){
     if(!is.null(nTree_leave_out)){
       output$nTree_leave_out <- tree_env
-    }else{
+    }else if(!is.null(nTree_env)){
       output$nTree_env <- tree_env
     }
     output$tree_env <- nTree_env

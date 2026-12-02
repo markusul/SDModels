@@ -91,6 +91,8 @@ plot.SDTree <- function(x, main = "", digits = 2, digits_decisions = 2,
 plot.SDForest <- function(x, loss = c("oob", "ooEnv"), ...){
   loss <- match.arg(loss)
   if(loss == "ooEnv" && is.null(x$envs)) stop('the forest has no environments')
+  if(loss == "ooEnv" && all(is.na(x$ooEnv_predictions))) 
+    stop('no tree is out of environment for any observation')
   Y_ <- x$Q(x$Y)
   
   # predictions of each tree, NA where the observation was in the bag

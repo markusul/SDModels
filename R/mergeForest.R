@@ -8,7 +8,13 @@
 #' The out-of-environment predictions are combined if both forests have environments 
 #' and the observations have the same environments in both. 
 #' The merged forest then has \code{env_seen}, a logical matrix with one row per environment 
-#' and one column per tree, \code{TRUE} if the tree was trained on data of that environment.
+#' and one column per tree, \code{TRUE} if the tree was trained on data of that environment. 
+#' Forests with environments that are trained on different data are merged as well. 
+#' The merged forest then has the data of both, and a tree is out of bag for 
+#' every observation of the other forest. The observations of the two forests are taken as distinct. 
+#' If the forests were fitted with different spectral transformations, the merged forest has 
+#' the transformation of the first forest, with a warning. For forests on different data 
+#' it is estimated on the joined data with the arguments of the first forest.
 #' @author Markus Ulmer
 #' @param fit1 first \code{SDForest} object
 #' @param fit2 second \code{SDForest} object
@@ -71,10 +77,15 @@ mergeForest <- function(fit1, fit2){
     fit2$var_importance * len_2) / len_new
 
   # check if both forests are trained on the same data
+  has_data <- !is.null(fit1$X) && !is.null(fit1$Y) && !is.null(fit2$X) && !is.null(fit2$Y)
+  same_obs <- has_data && all(dim(fit1$X) == dim(fit2$X)) && 
+    all(fit1$X == fit2$X, fit1$Y == fit2$Y)
+  
   # if so, combine predictions and oob_predictions
-  if(all(dim(fit1$X) == dim(fit2$X)) && 
-     all(fit1$X == fit2$X, fit1$Y == fit2$Y, fit1$Q(fit2$Y) == fit2$Q(fit1$Y), 
-         !is.null(fit1$X), !is.null(fit1$Y), !is.null(fit1$Q))){
+  if(same_obs && !is.null(fit1$Q)){
+    # the merged forest keeps the spectral transformation of the first forest
+    if(is.null(fit2$Q) || !all(fit1$Q(fit2$Y) == fit2$Q(fit1$Y)))
+      warning('the forests were fitted with different spectral transformations, the merged forest uses the transformation of the first forest')
     
     # weighted average of predictions
     fit1$predictions <- (fit1$predictions * len_1 + 
@@ -119,11 +130,52 @@ mergeForest <- function(fit1, fit2){
       }
       fit1[env_fields] <- NULL
     }
+  }else if(both_envs && has_data && !same_obs){
+    # forests on different data with environments, the merged forest keeps the data of both
+    n_1 <- nrow(fit1$X)
+    n_2 <- nrow(fit2$X)
+    fit1$X <- rbind(fit1$X, fit2$X)
+    fit1$Y <- rbind(as.matrix(fit1$Y), as.matrix(fit2$Y))
+    fit1$envs <- factor(c(as.character(fit1$envs), as.character(fit2$envs)))
+    
+    # a tree has not seen the observations of the other forest
+    fit1$in_bag <- rbind(cbind(in_bag_1, matrix(FALSE, n_1, len_2)), 
+                         cbind(matrix(FALSE, n_2, len_1), in_bag_2))
+    fit1$oob_ind <- NULL
+    
+    fit1$predictions <- rowMeans(do.call(cbind, lapply(fit1$forest, 
+                                                       function(x) traverse_tree(x$tree, fit1$X))))
+    fit1$oob_predictions <- predictOOB(fit1)
+    fit1$ooEnv_predictions <- predictOOEnv(fit1)
+    fit1$oob_loss <- loss(fit1$Y, fit1$oob_predictions)
+    fit1$ooEnv_loss <- loss(fit1$Y, fit1$ooEnv_predictions)
+    
+    # transformation of the joined data, estimated with the arguments of the first forest, 
+    # anchors are joined as the data and need the same columns in both forests or none in both
+    if(!is.null(fit1$Q_args) && identical(ncol(fit1$A), ncol(fit2$A))){
+      if(!identical(fit1$Q_args, fit2$Q_args) || !identical(fit1$gamma, fit2$gamma))
+        warning('the forests were fitted with different arguments of the spectral transformation, the joined data is transformed with the arguments of the first forest')
+      if(is.null(fit1$A)){
+        fit1$Q <- do.call(get_Qf, c(list(fit1$X), fit1$Q_args))
+      }else{
+        # anchor transformation of the joined data in front, as in SDForest
+        fit1$A <- rbind(fit1$A, fit2$A)
+        fit1$Q <- get_Qf_anchor(fit1$X, fit1$A, fit1$gamma, fit1$Q_args)
+      }
+      fit1$oob_SDloss <- loss(fit1$Q(fit1$Y), fit1$Q(fit1$oob_predictions))
+      fit1$ooEnv_SDloss <- loss(fit1$Q(fit1$Y), fit1$Q(fit1$ooEnv_predictions))
+    }else{
+      warning('the spectral transformation of the joined data cannot be estimated, the first forest does not store the arguments of its transformation or the anchors of the two forests cannot be joined')
+      fit1[c('Q', 'Q_args', 'A', 'gamma', 'oob_SDloss', 'ooEnv_SDloss')] <- NULL
+    }
   }else{
-    warning('forests migth be trained on different data')
+    warning('forests might be trained on different data')
+    if(has_envs && !both_envs)
+      warning('one forest has no environments, the out-of-environment fields are removed, fit both forests with envs to keep them')
     fit1$X <- NULL
     fit1$Y <- NULL
     fit1$Q <- NULL
+    fit1[c('Q_args', 'A', 'gamma')] <- NULL
     fit1$in_bag <- NULL
     fit1$predictions <- NULL
     fit1$oob_predictions <- NULL

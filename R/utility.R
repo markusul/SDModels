@@ -583,3 +583,10 @@ ooEnv_trees <- function(object, in_bag = get_in_bag(object)){
   env_seen <- get_env_seen(object, ncol(in_bag))
   !in_bag & !unname(env_seen[as.character(object$envs), , drop = FALSE])
 }
+
+# spectral transformation of the anchor transformed data, as SDForest builds it with A
+get_Qf_anchor <- function(X, A, gamma, Q_args){
+  Wf <- get_Wf(A, gamma)
+  Qf <- do.call(get_Qf, c(list(Wf(X)), Q_args))
+  function(v) Qf(Wf(v))
+}
