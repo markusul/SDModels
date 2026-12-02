@@ -480,19 +480,42 @@ test_that("the anchor transformation only uses the column space of the anchor", 
   expect_equal(get_W(A_wide, 7), sqrt(7) * diag(5))
   expect_equal(get_Wf(A_wide, 7)(v[1:5]), matrix(sqrt(7) * v[1:5]))
 
-  # with one environment per tree the dummies of the environments are constant
-  # in every sample, the anchor then only rescales the mean of the response
-  # and the forest is the one without an anchor
+  # in the data of one environment the dummies of the environments are one constant
+  # column and zero columns, the anchor then only rescales the mean of the response
+  # and the tree is the one without an anchor
   envs <- factor(rep(c("a", "b", "c"), each = n / 3))
   D <- model.matrix(~ envs - 1)
-  set.seed(2)
-  fit_A <- SDForest(x = X, y = Y + 3, envs = envs, nTree_env = 2, A = D, gamma = 7,
-                    Q_type = "no_deconfounding", cp = 0.01, verbose = FALSE)
-  set.seed(2)
-  fit_0 <- SDForest(x = X, y = Y + 3, envs = envs, nTree_env = 2,
-                    Q_type = "no_deconfounding", cp = 0.01, verbose = FALSE)
-  expect_equal(fit_A$predictions, fit_0$predictions)
-  expect_equal(fit_A$var_importance, fit_0$var_importance)
+  rows <- envs == "a"
+  tree_A <- SDTree(x = X[rows, 1:4], y = Y[rows] + 3, A = D[rows, ], gamma = 7,
+                   Q_type = "no_deconfounding", cp = 0.03)
+  tree_0 <- SDTree(x = X[rows, 1:4], y = Y[rows] + 3,
+                   Q_type = "no_deconfounding", cp = 0.03)
+  expect_gt(nrow(tree_0$tree), 3)
+  expect_equal(tree_A$predictions, tree_0$predictions)
+  expect_equal(tree_A$var_importance, tree_0$var_importance)
+})
+
+test_that("the cp axis of the path plots ends where the first variable enters", {
+  fit <- SDForest(x = X, y = Y, nTree = 5, Q_type = "no_deconfounding", verbose = FALSE)
+  path <- regPath(fit, verbose = FALSE)
+  # above this value every importance is zero
+  cp_end <- min(path$cp[rowSums(path$varImp_path != 0) == 0])
+  expect_lt(cp_end, max(path$cp))
+  expect_equal(max(ggplot2::layer_data(plot(path), 1)$x), cp_end)
+})
+
+test_that("a split is applied at prediction as it was fitted", {
+  # a binary covariate, every split on it has its point at a value of the data
+  set.seed(1)
+  B <- rbinom(200, 1, 0.5)
+  Xb <- cbind(B, rnorm(200))
+  Yb <- 3 * B + rnorm(200, sd = 0.1)
+  tree <- SDTree(x = Xb, y = Yb, Q_type = "no_deconfounding", cp = 0.01)
+  expect_lt(max(abs(tree$predictions - 3 * B)), 1)
+  expect_lt(max(abs(predict(tree, newdata = data.frame(Xb)) - 3 * B)), 1)
+  fit <- SDForest(x = Xb, y = Yb, Q_type = "no_deconfounding", nTree = 10,
+                  cp = 0.01, verbose = FALSE)
+  expect_lt(mean((fit$predictions - 3 * B)^2), 1)
 })
 
 test_that("out-of-bag computation does not depend on n quadratically", {

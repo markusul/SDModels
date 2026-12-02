@@ -122,7 +122,8 @@ traverse_tree <- function(tree, X, m = 1){
   if(tree[m, "leaf"] == 1) return(rep(tree[m, "value"], nrow(X)))
   
   # choose child
-  rightSamples <- X[, tree[m, "j"]] >= tree[m, "s"]
+  # the split rule of the fit, an observation at the split point belongs to the left child
+  rightSamples <- X[, tree[m, "j"]] > tree[m, "s"]
   
   preds <- rep(NA, nrow(X))
   if(sum(rightSamples) > 0)
