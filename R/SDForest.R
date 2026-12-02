@@ -46,8 +46,6 @@
 #' only needed for trim, see \code{\link{get_Q}}.
 #' @param q_hat Assumed confounding dimension, only needed for pca, 
 #' see \code{\link{get_Q}}.
-#' @param Qf Spectral transformation, if \code{NULL} 
-#' it is internally estimated using \code{\link{get_Q}}.
 #' @param A Numerical Anchor of class \code{matrix}. See \code{\link{get_W}}.
 #' @param gamma Strength of distributional robustness, \eqn{\gamma \in [0, \infty]}. 
 #' See \code{\link{get_W}}.
@@ -175,7 +173,7 @@
 #' @export
 SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 100, 
                      cp = 0, min_sample = 5, mtry = NULL, mc.cores = 1, 
-                     Q_type = 'trim', trim_quantile = 0.5, q_hat = 0, Qf = NULL, 
+                     Q_type = 'trim', trim_quantile = 0.5, q_hat = 0, 
                      A = NULL, gamma = 7, max_size = NULL,
                      return_data = TRUE, leave_out_ind = NULL, 
                      envs = NULL, nTree_leave_out = NULL, nTree_env = NULL, 
@@ -216,15 +214,10 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
     Wf <- function(v) v
   }
 
-  if(is.null(Qf)){
-    if(!is.null(A)){
-      Qf <- function(v) get_Qf(Wf(X), Q_type, trim_quantile, q_hat, Q_scale)(Wf(v))
-    }else{
-      Qf <- get_Qf(X, Q_type, trim_quantile, q_hat, Q_scale)
-    }
+  if(!is.null(A)){
+    Qf <- function(v) get_Qf(Wf(X), Q_type, trim_quantile, q_hat, Q_scale)(Wf(v))
   }else{
-    if(!is.function(Qf)) stop('Q must be a function')
-    if(length(Qf(rnorm(n))) == n) stop('Q must map from n to n')
+    Qf <- get_Qf(X, Q_type, trim_quantile, q_hat, Q_scale)
   }
 
   # mtry
