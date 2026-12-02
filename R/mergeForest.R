@@ -4,7 +4,11 @@
 #' The trees are combined and the variable importance is 
 #' calculated as a weighted average of the two forests. 
 #' If the forests are trained on the same data, 
-#' the predictions and oob_predictions are combined as well.
+#' the predictions and oob_predictions are combined as well. 
+#' The out-of-environment predictions are combined if both forests have environments 
+#' and the observations have the same environments in both. 
+#' The merged forest then has \code{env_seen}, a logical matrix with one row per environment 
+#' and one column per tree, \code{TRUE} if the tree was trained on data of that environment.
 #' @author Markus Ulmer
 #' @param fit1 first \code{SDForest} object
 #' @param fit2 second \code{SDForest} object
@@ -27,6 +31,37 @@ mergeForest <- function(fit1, fit2){
 
   in_bag_1 <- get_in_bag(fit1)
   in_bag_2 <- get_in_bag(fit2)
+  
+  has_envs <- !is.null(fit1$envs) || !is.null(fit2$envs)
+  both_envs <- !is.null(fit1$envs) && !is.null(fit2$envs)
+  env_fields <- c('envs', 'env_seen', 'nTree_leave_out', 
+                  'nTree_env', 'tree_env', 'ooEnv_ind', 
+                  'ooEnv_loss', 'ooEnv_SDloss', 'ooEnv_predictions')
+  if(both_envs){
+    # which trees are out of environment for the observations of their own forest
+    ooEnv_1 <- ooEnv_trees(fit1, in_bag_1)
+    ooEnv_2 <- ooEnv_trees(fit2, in_bag_2)
+    
+    # environments that each tree has seen, a tree has not seen 
+    # the environments that only occur in the data of the other forest
+    env_seen_1 <- get_env_seen(fit1, len_1)
+    env_seen_2 <- get_env_seen(fit2, len_2)
+    env_names <- union(rownames(env_seen_1), rownames(env_seen_2))
+    env_seen <- matrix(FALSE, length(env_names), len_new, dimnames = list(env_names, NULL))
+    env_seen[rownames(env_seen_1), seq_len(len_1)] <- env_seen_1
+    env_seen[rownames(env_seen_2), len_1 + seq_len(len_2)] <- env_seen_2
+    fit1$env_seen <- env_seen
+    
+    # the label of each tree and the number of trees per environment 
+    # are kept if both forests have the same kind of label
+    for(env_field in c('nTree_leave_out', 'nTree_env')){
+      fit1[[env_field]] <- if(!is.null(fit1[[env_field]]) && !is.null(fit2[[env_field]])) 
+        c(as.character(fit1[[env_field]]), as.character(fit2[[env_field]]))
+    }
+    tree_env <- c(fit1$nTree_leave_out, fit1$nTree_env)
+    fit1$tree_env <- if(!is.null(tree_env)) c(table(tree_env))[unique(tree_env)]
+    fit1$ooEnv_ind <- NULL
+  }
   
   # combine trees
   fit1$forest <- c(fit1$forest, fit2$forest)
@@ -64,6 +99,26 @@ mergeForest <- function(fit1, fit2){
     # calculate oob_loss and oob_SDloss
     fit1$oob_SDloss <- loss(fit1$Q(fit1$Y), fit1$Q(fit1$oob_predictions))
     fit1$oob_loss <- loss(fit1$Y, fit1$oob_predictions)
+    
+    if(both_envs && identical(as.character(fit1$envs), as.character(fit2$envs))){
+      ooEnv_weights_1 <- rowSums(ooEnv_1)
+      ooEnv_weights_2 <- rowSums(ooEnv_2)
+      ooEnv_weights_new <- ooEnv_weights_1 + ooEnv_weights_2
+      
+      fit1$ooEnv_predictions <- rowSums(cbind(fit1$ooEnv_predictions * ooEnv_weights_1, 
+                                              fit2$ooEnv_predictions * ooEnv_weights_2), 
+                                        na.rm = TRUE) / ooEnv_weights_new
+      fit1$ooEnv_predictions[ooEnv_weights_new == 0] <- NA
+      fit1$ooEnv_SDloss <- loss(fit1$Q(fit1$Y), fit1$Q(fit1$ooEnv_predictions))
+      fit1$ooEnv_loss <- loss(fit1$Y, fit1$ooEnv_predictions)
+    }else if(has_envs){
+      if(both_envs){
+        warning('the forests have different environments for the same observations, the out-of-environment fields are removed')
+      }else{
+        warning('one forest has no environments, the out-of-environment fields are removed, fit both forests with envs to keep them')
+      }
+      fit1[env_fields] <- NULL
+    }
   }else{
     warning('forests migth be trained on different data')
     fit1$X <- NULL
@@ -75,7 +130,7 @@ mergeForest <- function(fit1, fit2){
     fit1$oob_ind <- NULL
     fit1$oob_loss <- NULL
     fit1$oob_SDloss <- NULL
+    fit1[env_fields] <- NULL
   }
-  
   fit1
 }

@@ -533,7 +533,6 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
     f_X_hat <- traverse_tree(tree, X)
   }
   
-  
   var_names <- colnames(data.frame(X))
   names(var_imp) <- var_names
   
@@ -555,7 +554,6 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
   res
 }
 
-
 # in_bag matrix of an SDForest, rebuilt from oob_ind for objects fitted with SDModels <= 2.0.2
 get_in_bag <- function(object){
   if(!is.null(object$in_bag)) return(object$in_bag)
@@ -563,4 +561,25 @@ get_in_bag <- function(object){
   in_bag <- matrix(TRUE, n, length(object$forest))
   for(i in seq_len(n)) in_bag[i, object$oob_ind[[i]]] <- FALSE
   in_bag
+}
+
+# environments by trees, TRUE if the tree was trained on data of that environment, 
+# a merged forest stores the matrix and a fitted forest gives it through the label of each tree
+get_env_seen <- function(object, n_tree = length(object$forest)){
+  if(!is.null(object$env_seen)) return(object$env_seen)
+  envs <- unique(as.character(object$envs))
+  # without a label a tree has seen every environment of the data
+  env_seen <- matrix(TRUE, length(envs), n_tree)
+  if(!is.null(object$nTree_leave_out)) 
+    env_seen <- outer(envs, as.character(object$nTree_leave_out), "!=")
+  if(!is.null(object$nTree_env)) 
+    env_seen <- outer(envs, as.character(object$nTree_env), "==")
+  rownames(env_seen) <- envs
+  env_seen
+}
+
+# TRUE where a tree is out of bag and has not seen the environment of an observation
+ooEnv_trees <- function(object, in_bag = get_in_bag(object)){
+  env_seen <- get_env_seen(object, ncol(in_bag))
+  !in_bag & !unname(env_seen[as.character(object$envs), , drop = FALSE])
 }
