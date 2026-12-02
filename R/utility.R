@@ -357,7 +357,7 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
   c_hat <- qr.coef(qr(E_tilde), Y_tilde)
   c_hat <- as.numeric(c_hat)
   
-  loss_start <- as.numeric(sum((Y_tilde - c_hat) ** 2) / n)
+  loss_start <- as.numeric(sum((Y_tilde - E_tilde %*% c_hat) ** 2) / n)
   loss_temp <- loss_start
   
   # initialize tree
