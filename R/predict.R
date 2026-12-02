@@ -107,7 +107,7 @@ predict.SDForest <- function(object, newdata, mc.cores = 1, verbose = FALSE, ...
 #' If \code{NULL}, the data saved in the object is used.
 #' @return A vector of out-of-bag predictions for the training data.
 #' @examples
-#' #' set.seed(1)
+#' set.seed(1)
 #' n <- 50
 #' X <- matrix(rnorm(n * 5), nrow = n)
 #' y <- sign(X[, 1]) * 3 + rnorm(n)
