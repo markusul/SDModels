@@ -24,55 +24,9 @@
 #' Q_plain <- get_Q(X, 'no_deconfounding')
 #' @export
 get_Q <- function(X, type, trim_quantile = 0.5, q_hat = 0, scaling = TRUE){
-  if(type == 'no_deconfounding') {
-    Q <- diag(nrow(X))
-    return(Q)
-  }
-  
-  X <- scale(X, center = TRUE, scale = scaling)
-  
-  svd_error <- function(X, f = 1, count = 1){
-    tryCatch({
-      svd(X * f)
-    }, error = function(e) {
-      warning(paste(e, ':X multipied by number close to 1'))
-      if(count > 5) stop('svd did not converge')
-      return(svd_error(X, 1 + 0.0000000000000001 * 10 ^ count, count + 1))})
-  }
-  
-  if(ncol(X) == 1){
-    warning('only one covariate, no deconfounding possible')
-    Q <- diag(nrow(X))
-    return(Q)
-  }
-  
-  modes <- c('trim' = 1, 'pca' = 2, 'no_deconfounding' = 3)
-  if(!(type %in% names(modes))) stop(paste("type must be one of:", 
-                                           paste(names(modes), collapse = ', ')))
-  
-  # number of observations
-  n <- dim(X)[1]
-  
-  # calculate deconfounding matrix
-  sv <- svd_error(X)
-  
-  tau <- quantile(sv$d, trim_quantile)
-  D_tilde <- unlist(lapply(sv$d, FUN = function(x)min(x, tau))) / sv$d
-  D_tilde[is.na(D_tilde)] <- 1
-  
-  U <- sv$u
-  
-  switch(modes[type], 
-         diag(n) - U %*% diag(1 - D_tilde) %*% t(U), # DDL_trim
-         { # pca
-           d_pca <- rep(1, length(sv$d))
-           if(q_hat <= 0) 
-             stop("the assumed confounding dimension must be larger than zero, increase q_hat")
-           d_pca[1:q_hat] <- 0
-           diag(n) - U %*% diag(1 - d_pca) %*% t(U)
-            },
-         diag(n) # no_deconfounding
-         )
+  # matrix of the transformation that the models use
+  Qf <- get_Qf(X, type, trim_quantile, q_hat, scaling)
+  Qf(diag(nrow(X)))
 }
 
 #' Estimation of anchor transformation
