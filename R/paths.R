@@ -108,7 +108,9 @@ regPath.SDForest <- function(object, cp_seq = NULL, X = NULL, Y = NULL, Q = NULL
                       p(sprintf("cp=%g", cp))
                       return(list(var_importance = pruned_object$var_importance, 
                                   oob_SDloss = pruned_object$oob_SDloss, 
-                                  oob_loss = pruned_object$oob_loss))})
+                                  oob_loss = pruned_object$oob_loss, 
+                                  ooEnv_SDloss = pruned_object$ooEnv_SDloss, 
+                                  ooEnv_loss = pruned_object$ooEnv_loss))})
   })
 
   varImp_path <- do.call(rbind, lapply(res, function(x)x$var_importance))
