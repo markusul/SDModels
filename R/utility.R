@@ -252,10 +252,11 @@ get_Qf <- function(X, type, trim_quantile = 0.5, q_hat = 0, scaling = TRUE){
 
 get_Wf <- function(A, gamma, intercept = FALSE){
   if(intercept) A <- cbind(1, A)
-  if(ncol(A) > nrow(A)) stop('A must have full rank!')
   if(gamma < 0) stop('gamma must be non-negative')
   
-  Q_prime <- qr.Q(qr(A))
+  # only the columns that span A, the sample of a tree can leave A rank deficient
+  qr_A <- qr(A)
+  Q_prime <- qr.Q(qr_A)[, seq_len(qr_A$rank), drop = FALSE]
   Wf <- function(v){
     v - (1 - sqrt(gamma)) * Q_prime %*% crossprod(Q_prime, v)
   }
