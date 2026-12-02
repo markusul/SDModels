@@ -351,6 +351,9 @@ test_that("prune and regPath update the out-of-environment fields", {
   # an environment that is not in the training data was seen by no tree
   expect_equal(predictOOEnv(fit, X_new, rep("z", 20)), unname(rowMeans(pred)))
   expect_error(predictOOEnv(fit, X_new), "new observations need envs")
+  # a data frame of new observations is matched by name, as in predict
+  expect_equal(predictOOEnv(fit, data.frame(X_new)[, ncol(X):1], rep("a", 20)),
+               predictOOEnv(fit, X_new, rep("a", 20)))
 })
 
 test_that("minimal cp of every loss and the loss option of the plots", {

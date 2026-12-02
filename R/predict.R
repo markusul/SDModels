@@ -150,7 +150,8 @@ predictOOB <- function(object, X = NULL){
 #' @author Markus Ulmer
 #' @param object Fitted object of class \code{SDForest} with environments.
 #' @param X Covariates of the training data or of new observations, 
-#' a \code{matrix} with the columns of the training data. 
+#' a \code{matrix} with the columns of the training data or a \code{data.frame} 
+#' as in \code{\link{predict.SDForest}}, whose covariates are matched by name.
 #' If \code{NULL}, the data saved in the object is used.
 #' @param envs Environments of the observations in \code{X}, needed for new observations. 
 #' If \code{NULL}, \code{X} is taken as the training data with the environments saved in the object.
@@ -173,7 +174,13 @@ predictOOB <- function(object, X = NULL){
 predictOOEnv <- function(object, X = NULL, envs = NULL){
   if(is.null(object$envs)) stop('the forest has no environments')
   if(is.null(X)) X <- object$X
-  if(!is.matrix(X)) stop('X must be a matrix and either provided or in the object')
+  if(is.data.frame(X)){
+    # a data.frame is handled as in predict, the covariates are matched by name
+    X <- data.handler(~., X)$X
+    if(!all(object$var_names %in% colnames(X))) stop('X must contain all covariates used for training')
+    X <- matrix(X[, object$var_names], nrow = nrow(X))
+  }
+  if(!is.matrix(X)) stop('X must be a matrix or a data.frame and either provided or in the object')
   if(ncol(X) != length(object$var_names)){
     stop("The number of covariates has to correspond to the data used for training the forest.")
   }

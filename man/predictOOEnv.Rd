@@ -10,7 +10,8 @@ predictOOEnv(object, X = NULL, envs = NULL)
 \item{object}{Fitted object of class \code{SDForest} with environments.}
 
 \item{X}{Covariates of the training data or of new observations, 
-a \code{matrix} with the columns of the training data. 
+a \code{matrix} with the columns of the training data or a \code{data.frame} 
+as in \code{\link{predict.SDForest}}, whose covariates are matched by name.
 If \code{NULL}, the data saved in the object is used.}
 
 \item{envs}{Environments of the observations in \code{X}, needed for new observations. 
