@@ -26,7 +26,17 @@ This function merges two forests.
 The trees are combined and the variable importance is 
 calculated as a weighted average of the two forests. 
 If the forests are trained on the same data, 
-the predictions and oob_predictions are combined as well.
+the predictions and oob_predictions are combined as well. 
+The out-of-environment predictions are combined if both forests have environments 
+and the observations have the same environments in both. 
+The merged forest then has \code{env_seen}, a logical matrix with one row per environment 
+and one column per tree, \code{TRUE} if the tree was trained on data of that environment. 
+Forests with environments that are trained on different data are merged as well. 
+The merged forest then has the data of both, and a tree is out of bag for 
+every observation of the other forest. The observations of the two forests are taken as distinct. 
+If the forests were fitted with different spectral transformations, the merged forest has 
+the transformation of the first forest, with a warning. For forests on different data 
+it is estimated on the joined data with the arguments of the first forest.
 }
 \author{
 Markus Ulmer
