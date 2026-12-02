@@ -91,7 +91,7 @@
 #' \item{X}{Matrix of covariates.}
 #' \item{Y}{Vector of responses.}
 #' \item{Q}{Spectral transformation.}
-#' \item{Q_args}{Arguments of the spectral transformation, if it was estimated 
+#' \item{args_Q}{Arguments of the spectral transformation, if it was estimated 
 #' from all covariates. \code{\link{mergeForest}} uses them.}
 #' \item{A}{Anchor matrix, if one was used.}
 #' \item{gamma}{Strength of distributional robustness, if an anchor was used.}
@@ -413,7 +413,7 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
     output$Q <- Qf
     # arguments of the transformation, mergeForest needs them to estimate it on joined data
     if(is.null(predictors)){
-      output$Q_args <- list(type = Q_type, trim_quantile = trim_quantile, 
+      output$args_Q <- list(type = Q_type, trim_quantile = trim_quantile, 
                             q_hat = q_hat, scaling = Q_scale)
       # the anchor transformation also needs the anchor and gamma
       if(!is.null(A)){

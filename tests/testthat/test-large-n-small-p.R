@@ -396,7 +396,12 @@ test_that("forests on different data with environments can be merged", {
   fits <- lapply(levels(envs), fit_env, nTree = 2)
   expect_null(fits[[1]]$nTree_env)
   expect_true(all(is.na(fits[[1]]$ooEnv_predictions)))
-  expect_named(fits[[1]]$Q_args, c("type", "trim_quantile", "q_hat", "scaling"))
+  expect_named(fits[[1]]$args_Q, c("type", "trim_quantile", "q_hat", "scaling"))
+  
+  # $ matches a name by its start, no other field of a forest may start with Q
+  no_Q <- fits[[1]]
+  no_Q$Q <- NULL
+  expect_null(no_Q$Q)
 
   fit <- Reduce(mergeForest, fits)
   expect_equal(dim(fit$in_bag), c(n, 6))

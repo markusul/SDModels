@@ -130,7 +130,7 @@ If \code{return_data} is \code{TRUE} the following are also returned:
 \item{X}{Matrix of covariates.}
 \item{Y}{Vector of responses.}
 \item{Q}{Spectral transformation.}
-\item{Q_args}{Arguments of the spectral transformation, if it was estimated 
+\item{args_Q}{Arguments of the spectral transformation, if it was estimated 
 from all covariates. \code{\link{mergeForest}} uses them.}
 \item{A}{Anchor matrix, if one was used.}
 \item{gamma}{Strength of distributional robustness, if an anchor was used.}

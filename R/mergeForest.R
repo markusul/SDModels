@@ -152,21 +152,21 @@ mergeForest <- function(fit1, fit2){
     
     # transformation of the joined data, estimated with the arguments of the first forest, 
     # anchors are joined as the data and need the same columns in both forests or none in both
-    if(!is.null(fit1$Q_args) && identical(ncol(fit1$A), ncol(fit2$A))){
-      if(!identical(fit1$Q_args, fit2$Q_args) || !identical(fit1$gamma, fit2$gamma))
+    if(!is.null(fit1$args_Q) && identical(ncol(fit1$A), ncol(fit2$A))){
+      if(!identical(fit1$args_Q, fit2$args_Q) || !identical(fit1$gamma, fit2$gamma))
         warning('the forests were fitted with different arguments of the spectral transformation, the joined data is transformed with the arguments of the first forest')
       if(is.null(fit1$A)){
-        fit1$Q <- do.call(get_Qf, c(list(fit1$X), fit1$Q_args))
+        fit1$Q <- do.call(get_Qf, c(list(fit1$X), fit1$args_Q))
       }else{
         # anchor transformation of the joined data in front, as in SDForest
         fit1$A <- rbind(fit1$A, fit2$A)
-        fit1$Q <- get_Qf_anchor(fit1$X, fit1$A, fit1$gamma, fit1$Q_args)
+        fit1$Q <- get_Qf_anchor(fit1$X, fit1$A, fit1$gamma, fit1$args_Q)
       }
       fit1$oob_SDloss <- loss(fit1$Q(fit1$Y), fit1$Q(fit1$oob_predictions))
       fit1$ooEnv_SDloss <- loss(fit1$Q(fit1$Y), fit1$Q(fit1$ooEnv_predictions))
     }else{
       warning('the spectral transformation of the joined data cannot be estimated, the first forest does not store the arguments of its transformation or the anchors of the two forests cannot be joined')
-      fit1[c('Q', 'Q_args', 'A', 'gamma', 'oob_SDloss', 'ooEnv_SDloss')] <- NULL
+      fit1[c('Q', 'args_Q', 'A', 'gamma', 'oob_SDloss', 'ooEnv_SDloss')] <- NULL
     }
   }else{
     warning('forests might be trained on different data')
@@ -175,7 +175,7 @@ mergeForest <- function(fit1, fit2){
     fit1$X <- NULL
     fit1$Y <- NULL
     fit1$Q <- NULL
-    fit1[c('Q_args', 'A', 'gamma')] <- NULL
+    fit1[c('args_Q', 'A', 'gamma')] <- NULL
     fit1$in_bag <- NULL
     fit1$predictions <- NULL
     fit1$oob_predictions <- NULL
