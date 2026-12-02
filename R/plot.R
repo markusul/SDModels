@@ -76,8 +76,8 @@ plot.SDTree <- function(x, main = "", digits = 2, digits_decisions = 2,
 #' not stabilize one can fit another SDForest and merge the two.
 #' @author Markus Ulmer
 #' @param x Fitted object of class \code{SDForest}.
-#' @param verbose If \code{TRUE} progress updates are shown using the `progressr` package. 
-#' To customize the progress bar, see [`progressr` package](https://progressr.futureverse.org/articles/progressr-intro.html)
+#' @param loss \code{"oob"} for the out-of-bag and \code{"ooEnv"} for the 
+#' out-of-environment loss. \code{"ooEnv"} needs a forest with environments.
 #' @param ... Further arguments passed to or from other methods.
 #' @return A ggplot object
 #' @seealso \code{\link{SDForest}}
@@ -88,14 +88,24 @@ plot.SDTree <- function(x, main = "", digits = 2, digits_decisions = 2,
 #' model <- SDForest(x = X, y = y, Q_type = 'no_deconfounding', cp = 0.5, nTree = 500)
 #' plot(model)
 #' @export
-plot.SDForest <- function(x, verbose = TRUE, ...){
+plot.SDForest <- function(x, loss = c("oob", "ooEnv"), ...){
+  loss <- match.arg(loss)
+  if(loss == "ooEnv" && is.null(x$envs)) stop('the forest has no environments')
   Y_ <- x$Q(x$Y)
   
   # predictions of each tree, NA where the observation was in the bag
   in_bag <- get_in_bag(x)[, seq_len(length(x$forest)), drop = FALSE]
   preds <- do.call(cbind, lapply(x$forest, 
                                  function(tree) traverse_tree(tree$tree, x$X)))
-  preds[in_bag] <- NA
+  if(loss == "oob"){
+    preds[in_bag] <- NA
+  }else{
+    preds[!ooEnv_trees(x, in_bag)] <- NA
+    # the trees are stored environment by environment, 
+    # take them in turns so that every observation has a tree early on
+    tree_env <- apply(get_env_seen(x), 2, function(seen) paste(which(seen), collapse = " "))
+    preds <- preds[, order(stats::ave(seq_along(tree_env), tree_env, FUN = seq_along))]
+  }
   
   # aggregate tree predictions
   preds <- apply(preds, 1, function(pred){
@@ -116,10 +126,12 @@ plot.SDForest <- function(x, verbose = TRUE, ...){
   
   gg_sde <- ggplot2::ggplot(loss_data, ggplot2::aes(x = .data$nTree, y = .data$oob.SDE)) +
     ggplot2::geom_line() + 
+    ggplot2::ylab(paste0(loss, '.SDE')) + 
     ggplot2::theme_bw()
   
   gg_mse <- ggplot2::ggplot(loss_data, ggplot2::aes(x = .data$nTree, y = .data$oob.MSE)) +
     ggplot2::geom_line() + 
+    ggplot2::ylab(paste0(loss, '.MSE')) + 
     ggplot2::theme_bw()
   
   gridExtra::grid.arrange(gg_sde, gg_mse, ncol = 2)
