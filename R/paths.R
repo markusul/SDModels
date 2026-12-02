@@ -236,6 +236,13 @@ plot.paths <- function(x, plotly = FALSE, selection = NULL, sqrt_scale = FALSE,
   imp_data <- data.frame(varImp_path, cp = x$cp)
   imp_data <- tidyr::gather(imp_data, key = 'covariate', value = 'importance', -"cp")
   
+  # the cp axis ends where the first variable enters, above that every importance is zero
+  cp_active <- imp_data$cp[imp_data$importance != 0]
+  if(length(cp_active) > 0){
+    cp_end <- min(imp_data$cp[imp_data$cp > max(cp_active)], max(imp_data$cp))
+    imp_data <- imp_data[imp_data$cp <= cp_end, ]
+  }
+  
   gg_path <- ggplot2::ggplot(imp_data, ggplot2::aes(x = .data$cp, y = .data$importance, 
                                                     col = .data$covariate)) +
       ggplot2::geom_line() + 
@@ -302,6 +309,13 @@ plotOOB <- function(object, sqrt_scale = FALSE, loss = c("oob", "ooEnv")){
   mse <- paste0(loss, '.MSE')
   loss_data <- data.frame(object$loss_path, cp = object$cp)
   if(!(sde %in% names(loss_data))) stop('the path has no out-of-environment loss')
+  
+  # as in plot.paths, the cp axis ends where the first variable enters
+  cp_active <- object$cp[rowSums(object$varImp_path != 0) > 0]
+  if(length(cp_active) > 0){
+    cp_end <- min(object$cp[object$cp > max(cp_active)], max(object$cp))
+    loss_data <- loss_data[loss_data$cp <= cp_end, ]
+  }
   
   gg_sde <- ggplot2::ggplot(loss_data, ggplot2::aes(x = .data$cp, y = .data[[sde]])) +
     ggplot2::geom_line() + 
