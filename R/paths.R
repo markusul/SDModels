@@ -112,8 +112,10 @@ regPath.SDForest <- function(object, cp_seq = NULL, X = NULL, Y = NULL, Q = NULL
   varImp_path <- do.call(rbind, lapply(res, function(x)x$var_importance))
   colnames(varImp_path) <- object$var_names
 
-  loss_path <- do.call(rbind, lapply(res, function(x) c(x$oob_SDloss, x$oob_loss)))
-  colnames(loss_path) <- c('oob SDE', 'oob MSE')
+  loss_path <- do.call(rbind, lapply(res, function(x) c(x$oob_SDloss, x$oob_loss, 
+                                                        x$ooEnv_SDloss, x$ooEnv_loss)))
+  colnames(loss_path) <- c('oob SDE', 'oob MSE', 'ooEnv SDE', 'ooEnv MSE')[seq_len(ncol(loss_path))]
+  
   paths <- list(cp = cp_seq, varImp_path = varImp_path, loss_path = loss_path,
                 cp_min = cp_seq[which.min(loss_path[, 1])], 
                 type = "regularization")
