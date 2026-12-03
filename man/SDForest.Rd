@@ -17,7 +17,6 @@ SDForest(
   Q_type = "trim",
   trim_quantile = 0.5,
   q_hat = 0,
-  Qf = NULL,
   A = NULL,
   gamma = 7,
   max_size = NULL,
@@ -73,9 +72,6 @@ only needed for trim, see \code{\link{get_Q}}.}
 \item{q_hat}{Assumed confounding dimension, only needed for pca, 
 see \code{\link{get_Q}}.}
 
-\item{Qf}{Spectral transformation, if \code{NULL} 
-it is internally estimated using \code{\link{get_Q}}.}
-
 \item{A}{Numerical Anchor of class \code{matrix}. See \code{\link{get_W}}.}
 
 \item{gamma}{Strength of distributional robustness, \eqn{\gamma \in [0, \infty]}. 
@@ -91,7 +87,10 @@ and for \code{\link{mergeForest}}.}
 \item{leave_out_ind}{Indices of observations that should not be used for training.}
 
 \item{envs}{Vector of environments of class \code{factor} 
-which can be used for stratified tree fitting.}
+which can be used for stratified tree fitting. 
+Without \code{nTree_leave_out} and \code{nTree_env} the trees are fitted as usual 
+and the environments are stored with the forest. \code{\link{mergeForest}} uses them 
+to merge forests that were fitted on the data of different environments.}
 
 \item{nTree_leave_out}{Number of trees that should be estimated while leaving
 one of the environments out. Results in number of environments times number of trees.}
@@ -124,17 +123,20 @@ Object of class \code{SDForest} containing:
 The variable importance is calculated as the sum of the decrease in the loss function 
 resulting from all splits that use a covariate for each tree. 
 The mean of the variable importance of all trees results in the variable importance for the forest.}
-\item{oob_ind}{List of indices of trees that did not contain the observation in the training set.}
+\item{in_bag}{Logical matrix with one row per observation and one column per tree, 
+\code{TRUE} if the observation was in the bootstrap sample of the tree.}
 \item{oob_predictions}{Out-of-bag predictions.}
 If \code{return_data} is \code{TRUE} the following are also returned:
 \item{X}{Matrix of covariates.}
 \item{Y}{Vector of responses.}
 \item{Q}{Spectral transformation.}
+\item{args_Q}{Arguments of the spectral transformation, if it was estimated 
+from all covariates. \code{\link{mergeForest}} uses them.}
+\item{A}{Anchor matrix, if one was used.}
+\item{gamma}{Strength of distributional robustness, if an anchor was used.}
 If \code{envs} is provided the following are also returned:
 \item{envs}{Vector of environments.}
 \item{nTree_env}{Number of trees for each environment.}
-\item{ooEnv_ind}{List of indices of trees that did not contain the observation or the same environment in the training set
-for each observation.}
 \item{ooEnv_loss}{Out-of-bag loss using only trees that did not contain the observation or the same environment.}
 \item{ooEnv_SDloss}{Out-of-bag loss using the spectral transformation and only trees that did not contain the observation
 or the same environment.}

@@ -66,7 +66,9 @@ only needed for trim, see \code{\link{get_Q}}.}
 see \code{\link{get_Q}}.}
 
 \item{Qf}{Spectral transformation, if \code{NULL} 
-it is internally estimated using \code{\link{get_Q}}.}
+it is internally estimated using \code{\link{get_Q}}. 
+A supplied function has to be linear and is applied to vectors and 
+to matrices with one row per observation.}
 
 \item{A}{Numerical Anchor of class \code{matrix}. See \code{\link{get_W}}.}
 

@@ -122,7 +122,8 @@ traverse_tree <- function(tree, X, m = 1){
   if(tree[m, "leaf"] == 1) return(rep(tree[m, "value"], nrow(X)))
   
   # choose child
-  rightSamples <- X[, tree[m, "j"]] >= tree[m, "s"]
+  # the split rule of the fit, an observation at the split point belongs to the left child
+  rightSamples <- X[, tree[m, "j"]] > tree[m, "s"]
   
   preds <- rep(NA, nrow(X))
   if(sum(rightSamples) > 0)
@@ -170,6 +171,10 @@ get_Qf <- function(X, type, trim_quantile = 0.5, q_hat = 0, scaling = TRUE){
   if(type == 'no_deconfounding') {
     return(function(v) v)
   }
+  
+  # columns constant in the sample carry no information on the confounding
+  X <- as.matrix(X)
+  X <- X[, apply(X, 2, function(x) min(x) < max(x)), drop = FALSE]
   X <- scale(X, center = TRUE, scale = scaling)
   
   svd_error <- function(X, q, f = 1, count = 1){
@@ -181,7 +186,7 @@ get_Qf <- function(X, type, trim_quantile = 0.5, q_hat = 0, scaling = TRUE){
       return(svd_error(X, q, 1 + 0.0000000000000001 * 10 ^ count, count + 1))})
   }
   
-  if(ncol(X) == 1){
+  if(ncol(X) <= 1){
     warning('only one covariate, no deconfounding possible')
     return(function(v) v)
   }
@@ -197,31 +202,47 @@ get_Qf <- function(X, type, trim_quantile = 0.5, q_hat = 0, scaling = TRUE){
   q <- q_hat
   if(type == 'trim'){
     q <- floor(quantile(1:min(dim(X)), 1-trim_quantile))
+    
+    if(q <= 1){
+      warning('trim_quantile leaves no singular value to shrink, no deconfounding possible')
+      return(function(v) v)
+    }
   }
   
   # calculate deconfounding matrix
-  sv <- svd_error(X, q)
+  sv <- svd_error(X, min(q, dim(X)))
+  # singular values that are numerically zero belong to no direction of X
+  rank_X <- sum(sv$d > max(dim(X)) * .Machine$double.eps * sv$d[1])
+  if(type == 'trim' && q > rank_X){
+    warning('trim_quantile is too small for the rank of the covariates, trimming to the smallest singular value')
+    q <- rank_X
+  }
+  if(type == 'pca' && q > 0){
+    # only directions of X are removed and at least one of them is kept, 
+    # with more observations than covariates the limit is p - 1
+    q_max <- rank_X - 1
+    if(q_max < 1){
+      warning('the covariates have rank one, no deconfounding possible')
+      return(function(v) v)
+    }
+    if(q > q_max){
+      warning('q_hat is larger than the rank of the covariates minus one and is reduced')
+      q <- q_max
+    }
+  }
   Uq <- sv$u[, 1:q]
 
   switch(modes[type], 
          {#trim
            D_tilde <- sv$d[1:q]
            D_tilde <- D_tilde[q] / D_tilde
-           
-           #tau <- quantile(sv$d, trim_quantile)
-           #D_tilde <- unlist(lapply(sv$d, FUN = function(x)min(x, tau))) / sv$d
-           #D_tilde[is.na(D_tilde)] <- 1
-           #q <- sum(D_tilde != 1)
-           #D_tilde <- D_tilde[1:q]
            },
          {# pca
            if(q_hat <= 0) 
              stop("the assumed confounding dimension must be larger than zero, increase q_hat")
-           D_tilde <- rep(0, q_hat)
-           #q <- q_hat
+           D_tilde <- rep(0, q)
            }
          )
-  
   
   Qf <- function(v){
     UqV <- crossprod(Uq, v)
@@ -232,10 +253,11 @@ get_Qf <- function(X, type, trim_quantile = 0.5, q_hat = 0, scaling = TRUE){
 
 get_Wf <- function(A, gamma, intercept = FALSE){
   if(intercept) A <- cbind(1, A)
-  if(ncol(A) > nrow(A)) stop('A must have full rank!')
   if(gamma < 0) stop('gamma must be non-negative')
   
-  Q_prime <- qr.Q(qr(A))
+  # only the columns that span A, the sample of a tree can leave A rank deficient
+  qr_A <- qr(A)
+  Q_prime <- qr.Q(qr_A)[, seq_len(qr_A$rank), drop = FALSE]
   Wf <- function(v){
     v - (1 - sqrt(gamma)) * Q_prime %*% crossprod(Q_prime, v)
   }
@@ -292,13 +314,15 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
 
   if(is.null(Qf)){
     if(!is.null(A)){
-      Qf <- function(v) get_Qf(Wf(X[boot_index, ]), Q_type, trim_quantile, q_hat, Q_scale)(Wf(v))
+      # the transformation of the sample is estimated once and not in every call
+      Qf_W <- get_Qf(Wf(X[boot_index, ]), Q_type, trim_quantile, q_hat, Q_scale)
+      Qf <- function(v) Qf_W(Wf(v))
     }else{
       Qf <- get_Qf(X[boot_index, ], Q_type, trim_quantile, q_hat, Q_scale)
     }
   }else{
     if(!is.function(Qf)) stop('Q must be a function')
-    if(length(Qf(rnorm(n))) == n) stop('Q must map from n to n')
+    if(length(Qf(numeric(n))) != n) stop('Q must map from n to n')
   }
   
   #selection of predictors
@@ -326,6 +350,9 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
   # calculate first estimate
   E <- matrix(1, n, 1)
   E_tilde <- Qf(E)
+  if(sum(E_tilde ** 2) < .Machine$double.eps) 
+    stop('the transformation maps a constant vector to zero, no tree can be fitted, use a Qf that keeps the constant or gamma > 0')
+  
   Ue <- E_tilde / sqrt(sum(E_tilde ** 2))
   Y_tilde <- Qf(Y[boot_index])
   
@@ -333,7 +360,7 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
   c_hat <- qr.coef(qr(E_tilde), Y_tilde)
   c_hat <- as.numeric(c_hat)
   
-  loss_start <- as.numeric(sum((Y_tilde - c_hat) ** 2) / n)
+  loss_start <- as.numeric(sum((Y_tilde - E_tilde %*% c_hat) ** 2) / n)
   loss_temp <- loss_start
   
   # initialize tree
@@ -443,7 +470,7 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
     # check if loss decrease is larger than minimum loss decrease
     # and if linear model could be estimated
     if(sum(is.na(as.numeric(c_hat))) > 0){
-      warning('singulaer matrix QE, tree might be to large, consider increasing cp')
+      warning('singular matrix QE, tree might be too large, consider increasing cp')
       break
     }
     
@@ -510,7 +537,6 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
     f_X_hat <- traverse_tree(tree, X)
   }
   
-  
   var_names <- colnames(data.frame(X))
   names(var_imp) <- var_names
   
@@ -530,4 +556,41 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
               var_names = var_names, var_importance = var_imp)
   class(res) <- 'SDTree'
   res
+}
+
+# in_bag matrix of an SDForest, rebuilt from oob_ind for objects fitted with SDModels <= 2.0.2
+get_in_bag <- function(object){
+  if(!is.null(object$in_bag)) return(object$in_bag)
+  n <- length(object$oob_ind)
+  in_bag <- matrix(TRUE, n, length(object$forest))
+  for(i in seq_len(n)) in_bag[i, object$oob_ind[[i]]] <- FALSE
+  in_bag
+}
+
+# environments by trees, TRUE if the tree was trained on data of that environment, 
+# a merged forest stores the matrix and a fitted forest gives it through the label of each tree
+get_env_seen <- function(object, n_tree = length(object$forest)){
+  if(!is.null(object$env_seen)) return(object$env_seen)
+  envs <- unique(as.character(object$envs))
+  # without a label a tree has seen every environment of the data
+  env_seen <- matrix(TRUE, length(envs), n_tree)
+  if(!is.null(object$nTree_leave_out)) 
+    env_seen <- outer(envs, as.character(object$nTree_leave_out), "!=")
+  if(!is.null(object$nTree_env)) 
+    env_seen <- outer(envs, as.character(object$nTree_env), "==")
+  rownames(env_seen) <- envs
+  env_seen
+}
+
+# TRUE where a tree is out of bag and has not seen the environment of an observation
+ooEnv_trees <- function(object, in_bag = get_in_bag(object)){
+  env_seen <- get_env_seen(object, ncol(in_bag))
+  !in_bag & !unname(env_seen[as.character(object$envs), , drop = FALSE])
+}
+
+# spectral transformation of the anchor transformed data, as SDForest builds it with A
+get_Qf_anchor <- function(X, A, gamma, Q_args){
+  Wf <- get_Wf(A, gamma)
+  Qf <- do.call(get_Qf, c(list(Wf(X)), Q_args))
+  function(v) Qf(Wf(v))
 }

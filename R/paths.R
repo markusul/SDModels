@@ -71,6 +71,8 @@ regPath.SDTree <- function(object, cp_seq = NULL, ...){
 #' \item{loss_path}{A \code{matrix} with the out-of-bag performance
 #' for each complexity parameter.}
 #' \item{cp_min}{The complexity parameter with the lowest out-of-bag performance.}
+#' \item{cp_min_all}{Named vector with the complexity parameter with the lowest loss 
+#' for every loss in \code{loss_path}.}
 #' \item{type}{Path type}
 #' @seealso \code{\link{plot.paths}} \code{\link{plotOOB}} \code{\link{regPath.SDTree}} \code{\link{prune}} \code{\link{get_cp_seq}} \code{\link{SDForest}}
 #' @aliases regPath
@@ -106,16 +108,23 @@ regPath.SDForest <- function(object, cp_seq = NULL, X = NULL, Y = NULL, Q = NULL
                       p(sprintf("cp=%g", cp))
                       return(list(var_importance = pruned_object$var_importance, 
                                   oob_SDloss = pruned_object$oob_SDloss, 
-                                  oob_loss = pruned_object$oob_loss))})
+                                  oob_loss = pruned_object$oob_loss, 
+                                  ooEnv_SDloss = pruned_object$ooEnv_SDloss, 
+                                  ooEnv_loss = pruned_object$ooEnv_loss))})
   })
 
   varImp_path <- do.call(rbind, lapply(res, function(x)x$var_importance))
   colnames(varImp_path) <- object$var_names
 
-  loss_path <- do.call(rbind, lapply(res, function(x) c(x$oob_SDloss, x$oob_loss)))
-  colnames(loss_path) <- c('oob SDE', 'oob MSE')
+  loss_path <- do.call(rbind, lapply(res, function(x) c(x$oob_SDloss, x$oob_loss, 
+                                                        x$ooEnv_SDloss, x$ooEnv_loss)))
+  colnames(loss_path) <- c('oob SDE', 'oob MSE', 'ooEnv SDE', 'ooEnv MSE')[seq_len(ncol(loss_path))]
+  
+  # complexity parameter with the lowest loss, for every loss of the path
+  cp_min_all <- apply(loss_path, 2, function(l) cp_seq[which.min(l)][1])
   paths <- list(cp = cp_seq, varImp_path = varImp_path, loss_path = loss_path,
                 cp_min = cp_seq[which.min(loss_path[, 1])], 
+                cp_min_all = cp_min_all, 
                 type = "regularization")
   class(paths) <- 'paths'
   
@@ -197,6 +206,8 @@ stabilitySelection.SDForest <- function(object, cp_seq = NULL,
 #' @param selection A vector of indices of the covariates to be plotted. 
 #' Can be used to plot only a subset of the covariates in case of many covariates.
 #' @param sqrt_scale If TRUE the y-axis is on a square root scale.
+#' @param loss \code{"oob"} for the out-of-bag and \code{"ooEnv"} for the 
+#' out-of-environment loss. \code{"ooEnv"} needs a forest with environments.
 #' @param ... Further arguments passed to or from other methods.
 #' @return A \code{ggplot} object with the variable importance for different regularization.
 #' If the \code{path} object includes a cp_min value, a black dashed line is
@@ -214,14 +225,23 @@ stabilitySelection.SDForest <- function(object, cp_seq = NULL,
 #' plot(paths, plotly = TRUE)
 #' }
 #' @export
-plot.paths <- function(x, plotly = FALSE, selection = NULL, sqrt_scale = FALSE, ...){
+plot.paths <- function(x, plotly = FALSE, selection = NULL, sqrt_scale = FALSE, 
+                       loss = c("oob", "ooEnv"), ...){
+  loss <- match.arg(loss)
   varImp_path <- x$varImp_path
   if(!is.null(selection)){
     varImp_path <- varImp_path[, selection]
   }
 
   imp_data <- data.frame(varImp_path, cp = x$cp)
-  imp_data <- tidyr::gather(imp_data, key = 'covariate', value = 'importance', -.data$cp)
+  imp_data <- tidyr::gather(imp_data, key = 'covariate', value = 'importance', -"cp")
+  
+  # the cp axis ends where the first variable enters, above that every importance is zero
+  cp_active <- imp_data$cp[imp_data$importance != 0]
+  if(length(cp_active) > 0){
+    cp_end <- min(imp_data$cp[imp_data$cp > max(cp_active)], max(imp_data$cp))
+    imp_data <- imp_data[imp_data$cp <= cp_end, ]
+  }
   
   gg_path <- ggplot2::ggplot(imp_data, ggplot2::aes(x = .data$cp, y = .data$importance, 
                                                     col = .data$covariate)) +
@@ -230,8 +250,14 @@ plot.paths <- function(x, plotly = FALSE, selection = NULL, sqrt_scale = FALSE, 
       ggplot2::geom_rug(data = imp_data, ggplot2::aes(x = .data$cp, y = .data$importance), 
                         sides = 'b', col = '#949494')
 
-  if(!is.null(x$cp_min)){
-    gg_path <- gg_path + ggplot2::geom_vline(xintercept = x$cp_min, linetype = 'dashed')
+  # the line marks the lowest spectral loss, the loss the importance is based on
+  cp_min <- x$cp_min
+  if(loss == "ooEnv"){
+    cp_min <- x$cp_min_all["ooEnv SDE"]
+    if(is.null(cp_min) || is.na(cp_min)) stop('the path has no out-of-environment loss')
+  }
+  if(!is.null(cp_min)){
+    gg_path <- gg_path + ggplot2::geom_vline(xintercept = cp_min, linetype = 'dashed')
   }
   
   if(sqrt_scale){
@@ -264,6 +290,8 @@ plot.paths <- function(x, plotly = FALSE, selection = NULL, sqrt_scale = FALSE, 
 #' @param object A paths object with loss_path \code{matrix} 
 #' with the out-of-bag performance for each complexity parameter.
 #' @param sqrt_scale If TRUE the x-axis is on a square root scale.
+#' @param loss \code{"oob"} for the out-of-bag and \code{"ooEnv"} for the 
+#' out-of-environment loss. \code{"ooEnv"} needs a forest with environments.
 #' @return A ggplot object
 #' @seealso \code{\link{regPath.SDForest}}
 #' @examples
@@ -275,20 +303,33 @@ plot.paths <- function(x, plotly = FALSE, selection = NULL, sqrt_scale = FALSE, 
 #' paths <- regPath(model)
 #' plotOOB(paths)
 #' @export
-plotOOB <- function(object, sqrt_scale = FALSE){
-    loss_data <- data.frame(object$loss_path, cp = object$cp)
-
-    gg_sde <- ggplot2::ggplot(loss_data, ggplot2::aes(x = .data$cp, y = .data$oob.SDE)) +
-        ggplot2::geom_line() + 
-        ggplot2::theme_bw()
-
-    gg_mse <- ggplot2::ggplot(loss_data, ggplot2::aes(x = .data$cp, y = .data$oob.MSE)) +
-        ggplot2::geom_line() + 
-        ggplot2::theme_bw()
+plotOOB <- function(object, sqrt_scale = FALSE, loss = c("oob", "ooEnv")){
+  loss <- match.arg(loss)
+  sde <- paste0(loss, '.SDE')
+  mse <- paste0(loss, '.MSE')
+  loss_data <- data.frame(object$loss_path, cp = object$cp)
+  if(!(sde %in% names(loss_data))) stop('the path has no out-of-environment loss')
+  
+  # as in plot.paths, the cp axis ends where the first variable enters
+  cp_active <- object$cp[rowSums(object$varImp_path != 0) > 0]
+  if(length(cp_active) > 0){
+    cp_end <- min(object$cp[object$cp > max(cp_active)], max(object$cp))
+    loss_data <- loss_data[loss_data$cp <= cp_end, ]
+  }
+  
+  gg_sde <- ggplot2::ggplot(loss_data, ggplot2::aes(x = .data$cp, y = .data[[sde]])) +
+    ggplot2::geom_line() + 
+    ggplot2::ylab(sde) + 
+    ggplot2::theme_bw()
+  
+  gg_mse <- ggplot2::ggplot(loss_data, ggplot2::aes(x = .data$cp, y = .data[[mse]])) +
+    ggplot2::geom_line() + 
+    ggplot2::ylab(mse) + 
+    ggplot2::theme_bw()
     
-    if(sqrt_scale){
-      gg_sde <- gg_sde + ggplot2::scale_x_sqrt()
-      gg_mse <- gg_mse + ggplot2::scale_x_sqrt()
-    }
-    gridExtra::grid.arrange(gg_sde, gg_mse, ncol = 2)
+  if(sqrt_scale){
+    gg_sde <- gg_sde + ggplot2::scale_x_sqrt()
+    gg_mse <- gg_mse + ggplot2::scale_x_sqrt()
+  }
+  gridExtra::grid.arrange(gg_sde, gg_mse, ncol = 2)
 }

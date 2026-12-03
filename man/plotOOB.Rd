@@ -4,13 +4,16 @@
 \alias{plotOOB}
 \title{Visualize the out-of-bag performance of an SDForest}
 \usage{
-plotOOB(object, sqrt_scale = FALSE)
+plotOOB(object, sqrt_scale = FALSE, loss = c("oob", "ooEnv"))
 }
 \arguments{
 \item{object}{A paths object with loss_path \code{matrix} 
 with the out-of-bag performance for each complexity parameter.}
 
 \item{sqrt_scale}{If TRUE the x-axis is on a square root scale.}
+
+\item{loss}{\code{"oob"} for the out-of-bag and \code{"ooEnv"} for the 
+out-of-environment loss. \code{"ooEnv"} needs a forest with environments.}
 }
 \value{
 A ggplot object

@@ -4,13 +4,13 @@
 \alias{plot.SDForest}
 \title{Plot performance of SDForest against number of trees}
 \usage{
-\method{plot}{SDForest}(x, verbose = TRUE, ...)
+\method{plot}{SDForest}(x, loss = c("oob", "ooEnv"), ...)
 }
 \arguments{
 \item{x}{Fitted object of class \code{SDForest}.}
 
-\item{verbose}{If \code{TRUE} progress updates are shown using the `progressr` package. 
-To customize the progress bar, see [`progressr` package](https://progressr.futureverse.org/articles/progressr-intro.html)}
+\item{loss}{\code{"oob"} for the out-of-bag and \code{"ooEnv"} for the 
+out-of-environment loss. \code{"ooEnv"} needs a forest with environments.}
 
 \item{...}{Further arguments passed to or from other methods.}
 }

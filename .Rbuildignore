@@ -11,3 +11,4 @@
 ^vignettes/articles$
 ^CRAN-SUBMISSION$
 ^revdep$
+^tests/testthat/Rplots\.pdf$

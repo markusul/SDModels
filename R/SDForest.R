@@ -46,8 +46,6 @@
 #' only needed for trim, see \code{\link{get_Q}}.
 #' @param q_hat Assumed confounding dimension, only needed for pca, 
 #' see \code{\link{get_Q}}.
-#' @param Qf Spectral transformation, if \code{NULL} 
-#' it is internally estimated using \code{\link{get_Q}}.
 #' @param A Numerical Anchor of class \code{matrix}. See \code{\link{get_W}}.
 #' @param gamma Strength of distributional robustness, \eqn{\gamma \in [0, \infty]}. 
 #' See \code{\link{get_W}}.
@@ -58,7 +56,10 @@
 #' and for \code{\link{mergeForest}}.
 #' @param leave_out_ind Indices of observations that should not be used for training.
 #' @param envs Vector of environments of class \code{factor} 
-#' which can be used for stratified tree fitting.
+#' which can be used for stratified tree fitting. 
+#' Without \code{nTree_leave_out} and \code{nTree_env} the trees are fitted as usual 
+#' and the environments are stored with the forest. \code{\link{mergeForest}} uses them 
+#' to merge forests that were fitted on the data of different environments.
 #' @param nTree_leave_out Number of trees that should be estimated while leaving
 #' one of the environments out. Results in number of environments times number of trees.
 #' @param nTree_env Number of trees that should be estimated for each environment.
@@ -83,17 +84,20 @@
 #' The variable importance is calculated as the sum of the decrease in the loss function 
 #' resulting from all splits that use a covariate for each tree. 
 #' The mean of the variable importance of all trees results in the variable importance for the forest.}
-#' \item{oob_ind}{List of indices of trees that did not contain the observation in the training set.}
+#' \item{in_bag}{Logical matrix with one row per observation and one column per tree, 
+#' \code{TRUE} if the observation was in the bootstrap sample of the tree.}
 #' \item{oob_predictions}{Out-of-bag predictions.}
 #' If \code{return_data} is \code{TRUE} the following are also returned:
 #' \item{X}{Matrix of covariates.}
 #' \item{Y}{Vector of responses.}
 #' \item{Q}{Spectral transformation.}
+#' \item{args_Q}{Arguments of the spectral transformation, if it was estimated 
+#' from all covariates. \code{\link{mergeForest}} uses them.}
+#' \item{A}{Anchor matrix, if one was used.}
+#' \item{gamma}{Strength of distributional robustness, if an anchor was used.}
 #' If \code{envs} is provided the following are also returned:
 #' \item{envs}{Vector of environments.}
 #' \item{nTree_env}{Number of trees for each environment.}
-#' \item{ooEnv_ind}{List of indices of trees that did not contain the observation or the same environment in the training set
-#' for each observation.}
 #' \item{ooEnv_loss}{Out-of-bag loss using only trees that did not contain the observation or the same environment.}
 #' \item{ooEnv_SDloss}{Out-of-bag loss using the spectral transformation and only trees that did not contain the observation
 #' or the same environment.}
@@ -176,7 +180,7 @@
 #' @export
 SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 100, 
                      cp = 0, min_sample = 5, mtry = NULL, mc.cores = 1, 
-                     Q_type = 'trim', trim_quantile = 0.5, q_hat = 0, Qf = NULL, 
+                     Q_type = 'trim', trim_quantile = 0.5, q_hat = 0, 
                      A = NULL, gamma = 7, max_size = NULL,
                      return_data = TRUE, leave_out_ind = NULL, 
                      envs = NULL, nTree_leave_out = NULL, nTree_env = NULL, 
@@ -197,15 +201,16 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
   if(!is.null(mtry) && mtry < 1) stop('mtry must be larger than 0')
   if(!is.null(mtry) && mtry > p) stop('mtry must be at most p')
 
-  if(!is.null(leave_out_ind) && any(leave_out_ind >= n, leave_out_ind < 1)) 
-    stop('leave_out_ind must be smaller than n')
+  if(!is.null(leave_out_ind) && any(leave_out_ind > n, leave_out_ind < 1)) 
+    stop('leave_out_ind must be between 1 and n')
   if(!is.null(envs) && any(length(envs) != n, !is.factor(envs)))
     stop('envs must be a factor of length n')
   if(!is.null(envs) && !is.null(nTree_leave_out) && !is.null(nTree_env))
     stop('nTree_leave_out and nTree_env cannot be used together')
-  if(!is.null(envs) && !(all(!is.null(nTree_leave_out), sum(nTree_leave_out) > 0) | 
-                         all(!is.null(nTree_env), sum(nTree_env) > 0)))
-    stop('either nTree_leave_out or nTree_env must be provided larger than 0')
+  # without nTree_leave_out and nTree_env the environments are only stored with the forest
+  stratified <- !is.null(envs) && !is.null(c(nTree_leave_out, nTree_env))
+  if(stratified && sum(nTree_leave_out, nTree_env) <= 0)
+    stop('nTree_leave_out or nTree_env must be larger than 0')
 
   if(!is.null(A)){
     if(is.null(gamma)) stop('gamma must be provided if A is provided')
@@ -217,15 +222,12 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
     Wf <- function(v) v
   }
 
-  if(is.null(Qf)){
-    if(!is.null(A)){
-      Qf <- function(v) get_Qf(Wf(X), Q_type, trim_quantile, q_hat, Q_scale)(Wf(v))
-    }else{
-      Qf <- get_Qf(X, Q_type, trim_quantile, q_hat, Q_scale)
-    }
+  if(!is.null(A)){
+    # estimated once, in a function of its own so that the stored Q does not carry this call
+    Qf <- get_Qf_anchor(X, A, gamma, list(type = Q_type, trim_quantile = trim_quantile,
+                                          q_hat = q_hat, scaling = Q_scale))
   }else{
-    if(!is.function(Qf)) stop('Q must be a function')
-    if(length(Qf(rnorm(n))) == n) stop('Q must map from n to n')
+    Qf <- get_Qf(X, Q_type, trim_quantile, q_hat, Q_scale)
   }
 
   # mtry
@@ -238,12 +240,9 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
   all_ind <- 1:n
   if(!is.null(leave_out_ind)){
     all_ind <- all_ind[-leave_out_ind]
-    if(!is.null(envs)){
-      envs <- envs[-leave_out_ind]
-    }
   }
   
-  if(is.null(envs)){
+  if(!stratified){
     ind <- lapply(1:nTree, function(x)
       sample(all_ind, min(length(all_ind), max_size), replace = TRUE))
   }else{# stratified bootstrapping
@@ -271,10 +270,10 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
       lapply(1:nTree_env[env_l], function(x) {
       if(!is.null(nTree_leave_out)){
         # not use leave out environment for training
-        all_ind_env <- all_ind[envs != env_l]
+        all_ind_env <- all_ind[envs[all_ind] != env_l]
       }else{
         # use only specific environment for training
-        all_ind_env <- all_ind[envs == env_l]
+        all_ind_env <- all_ind[envs[all_ind] == env_l]
       }
       sample(all_ind_env, min(length(all_ind_env), max_size), replace = TRUE)
       })})
@@ -283,11 +282,13 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
   
   #use random generator that works with multiprocessing
   ok <- RNGkind("L'Ecuyer-CMRG")
+  on.exit(RNGkind(ok[1]), add = TRUE)
 
   # Worker wrapper for bagged trees
   worker_fun <- function(i) {
     # protect SDTree call
-    res_i <- tryCatch({
+    warn <- character(0)
+    res_i <- tryCatch(withCallingHandlers({
       tree_obj <- estimate_tree(X = X, Y = Y, Qf = NULL,
                          cp = cp, min_sample = min_sample, max_leaves = n,
                          Q_type = Q_type, trim_quantile = trim_quantile,
@@ -297,12 +298,14 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
                          boot_index = i)
       
       list(ok = TRUE, tree = tree_obj)
-    }, error = function(e) {
-      list(ok = FALSE, error = conditionMessage(e))
     }, warning = function(w) {
-      # convert warnings to tagged results if needed
-      list(ok = TRUE, tree = NULL, warning = conditionMessage(w))
+      # keep the tree, collect the warning
+      warn <<- c(warn, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    }), error = function(e) {
+      list(ok = FALSE, error = conditionMessage(e))
     })
+    res_i$warnings <- unique(warn)
     p()
     
     res_i
@@ -325,6 +328,13 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
   }
   res <- lapply(res_list, function(res) res$tree)
   
+  # report each distinct warning once
+  tree_warnings <- table(unlist(lapply(res_list, function(z) z$warnings)))
+  for(w in names(tree_warnings)){
+    warning(sprintf('%s (in %d of %d trees)', w, tree_warnings[[w]], length(res_list)), 
+            call. = FALSE)
+  }
+  
   #selection of predictors
   if(!is.null(predictors)){
     if(is.character(predictors)){
@@ -345,57 +355,43 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
 
   # ensemble predictions for each observation
   # but only with the trees that did not contain the observation in the training set
-  oob_ind <- lapply(1:n, function(i) which(unlist(lapply(lapply(ind, 
-                         function(train)c(1:n)[-train]), 
-                         function(x) any(x == i)))))
+  in_bag <- matrix(FALSE, nrow = n, ncol = length(ind))
+  for (t in seq_along(ind)) in_bag[ind[[t]], t] <- TRUE
 
-  oob_predictions <- sapply(1:n, function(i){
-    if(length(oob_ind[[i]]) == 0){
-      return(NA)
-    }
-    xi <- matrix(X[i, ], nrow = 1)
-    predictions <- sapply(oob_ind[[i]], function(model){
-      traverse_tree(res[[model]]$tree, xi)
-    })
-    return(mean(predictions))
-  })
+  pred_all <- do.call(cbind, lapply(res, function(x) traverse_tree(x$tree, X)))
+  
+  oob_mat <- pred_all
+  oob_mat[in_bag] <- NA
+  n_oob <- rowSums(!in_bag)
+  oob_predictions <- unname(rowMeans(oob_mat, na.rm = TRUE))
+  oob_predictions[n_oob == 0] <- NA
 
   Y_tilde <- Qf(Y)
   oob_SDloss <- loss(Y_tilde, Qf(oob_predictions))
   oob_loss <- loss(Y, oob_predictions)
 
-
-  if(!is.null(envs)){
-    # oob predictions only with model not trained on the same environment
-    if(!is.null(nTree_leave_out)){
-      ooEnv_ind <- lapply(1:n, function(i){
-        idx <- oob_ind[[i]]
-        idx[tree_env[idx] == envs[i]]
-      })
+  if (!is.null(envs)) {
+    if(stratified){
+      # Same masking, one logical matrix instead of a per-observation lapply.
+      same_env <- outer(as.character(envs), as.character(tree_env), "==")
+      keep <- if (!is.null(nTree_leave_out)) (!in_bag) & same_env
+      else                           (!in_bag) & !same_env
     }else{
-      ooEnv_ind <- lapply(1:n, function(i){
-        idx <- oob_ind[[i]]
-        idx[tree_env[idx] != envs[i]]
-      })
+      # every tree has seen every environment of the data
+      keep <- matrix(FALSE, n, length(ind))
     }
-
-    ooEnv_predictions <- sapply(1:n, function(i){
-      if(length(ooEnv_ind[[i]]) == 0){
-        return(NA)
-      }
-      xi <- matrix(X[i, ], nrow = 1)
-      predictions <- sapply(ooEnv_ind[[i]], function(model){
-        traverse_tree(res[[model]]$tree, xi)
-      })
-      return(mean(predictions))
-    })
-
+    
+    ooEnv_mat <- pred_all
+    ooEnv_mat[!keep] <- NA
+    ooEnv_predictions <- unname(rowMeans(ooEnv_mat, na.rm = TRUE))
+    ooEnv_predictions[rowSums(keep) == 0] <- NA 
+    
     ooEnv_SDloss <- loss(Y_tilde, Qf(ooEnv_predictions))
     ooEnv_loss <- loss(Y, ooEnv_predictions)
   }
 
   # predict with all trees
-  pred <- do.call(cbind, lapply(res, function(x){traverse_tree(x$tree, X)}))
+  pred <- pred_all
   
   # use mean over trees as final prediction
   f_X_hat <- rowMeans(pred)
@@ -410,30 +406,38 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
                  oob_loss = oob_loss, 
                  oob_SDloss = oob_SDloss, 
                  var_importance = var_imp, 
-                 oob_ind = oob_ind, 
+                 in_bag = in_bag,
                  oob_predictions = oob_predictions)
   
   if(return_data){
     output$X <- as.matrix(X)
     output$Y <- as.matrix(Y)
     output$Q <- Qf
+    # arguments of the transformation, mergeForest needs them to estimate it on joined data
+    if(is.null(predictors)){
+      output$args_Q <- list(type = Q_type, trim_quantile = trim_quantile, 
+                            q_hat = q_hat, scaling = Q_scale)
+      # the anchor transformation also needs the anchor and gamma
+      if(!is.null(A)){
+        output$A <- A
+        output$gamma <- gamma
+      }
+    }
   }
 
   if(!is.null(envs)){
     if(!is.null(nTree_leave_out)){
       output$nTree_leave_out <- tree_env
-    }else{
+    }else if(!is.null(nTree_env)){
       output$nTree_env <- tree_env
     }
     output$tree_env <- nTree_env
     output$envs <- envs
-    output$ooEnv_ind <- ooEnv_ind
     output$ooEnv_loss <- ooEnv_loss
     output$ooEnv_SDloss <- ooEnv_SDloss
     output$ooEnv_predictions <- ooEnv_predictions
   }
 
-  RNGkind(ok[1])
   class(output) <- 'SDForest'
   output
 }

@@ -4,7 +4,14 @@
 \alias{plot.paths}
 \title{Visualize the paths of an SDTree or SDForest}
 \usage{
-\method{plot}{paths}(x, plotly = FALSE, selection = NULL, sqrt_scale = FALSE, ...)
+\method{plot}{paths}(
+  x,
+  plotly = FALSE,
+  selection = NULL,
+  sqrt_scale = FALSE,
+  loss = c("oob", "ooEnv"),
+  ...
+)
 }
 \arguments{
 \item{x}{A \code{paths} object}
@@ -15,6 +22,9 @@
 Can be used to plot only a subset of the covariates in case of many covariates.}
 
 \item{sqrt_scale}{If TRUE the y-axis is on a square root scale.}
+
+\item{loss}{\code{"oob"} for the out-of-bag and \code{"ooEnv"} for the 
+out-of-environment loss. \code{"ooEnv"} needs a forest with environments.}
 
 \item{...}{Further arguments passed to or from other methods.}
 }

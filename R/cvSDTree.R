@@ -33,8 +33,6 @@
 #' only needed for trim and DDL_trim, see \code{\link{get_Q}}.
 #' @param q_hat Assumed confounding dimension, only needed for pca, 
 #' see \code{\link{get_Q}}.
-#' @param Qf Spectral transformation, if \code{NULL} 
-#' it is internally estimated using \code{\link{get_Q}}.
 #' @param A Numerical Anchor of class \code{matrix}. See \code{\link{get_W}}.
 #' @param gamma Strength of distributional robustness, \eqn{\gamma \in [0, \infty]}. 
 #' See \code{\link{get_W}}.
@@ -69,7 +67,7 @@
 cvSDTree <- function(formula = NULL, data = NULL, x = NULL, y = NULL, 
                      max_leaves = NULL, cp = 0, min_sample = 5, mtry = NULL, 
                      fast = TRUE, Q_type = 'trim', trim_quantile = 0.5, q_hat = 0, 
-                     Qf = NULL, A = NULL, gamma = 0.5, max_candidates = 100, 
+                     A = NULL, gamma = 0.5, max_candidates = 100, 
                      nfolds = 3, cp_seq = NULL, mc.cores = 1, Q_scale = TRUE){
   input_data <- data.handler(formula = formula, data = data, x = x, y = y)
   X <- input_data$X
@@ -102,15 +100,10 @@ cvSDTree <- function(formula = NULL, data = NULL, x = NULL, y = NULL,
     Wf <- function(v) v
   }
   
-  if(is.null(Qf)){
-    if(!is.null(A)){
-      Qf <- function(v) get_Qf(Wf(X), Q_type, trim_quantile, q_hat, Q_scale)(Wf(v))
-    }else{
-      Qf <- get_Qf(X, Q_type, trim_quantile, q_hat, Q_scale)
-    }
+  if(!is.null(A)){
+    Qf <- function(v) get_Qf(Wf(X), Q_type, trim_quantile, q_hat, Q_scale)(Wf(v))
   }else{
-    if(!is.function(Qf)) stop('Q must be a function')
-    if(length(Qf(rnorm(n))) == n) stop('Q must map from n to n')
+    Qf <- get_Qf(X, Q_type, trim_quantile, q_hat, Q_scale)
   }
   
   # estimating initial loss with only a stump

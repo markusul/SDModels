@@ -54,7 +54,9 @@
 #' @param q_hat Assumed confounding dimension, only needed for pca, 
 #' see \code{\link{get_Q}}.
 #' @param Qf Spectral transformation, if \code{NULL} 
-#' it is internally estimated using \code{\link{get_Q}}.
+#' it is internally estimated using \code{\link{get_Q}}. 
+#' A supplied function has to be linear and is applied to vectors and 
+#' to matrices with one row per observation.
 #' @param A Numerical Anchor of class \code{matrix}. See \code{\link{get_W}}.
 #' @param gamma Strength of distributional robustness, \eqn{\gamma \in [0, \infty]}. 
 #' See \code{\link{get_W}}.

@@ -24,6 +24,10 @@ print.SDForest <- function(x, ...){
     cat("OOB loss: ", round(x$oob_loss, 10), "\n")
     cat("OOB spectral loss: ", round(x$oob_SDloss, 10), "\n")
   }
+  if(!is.null(x$ooEnv_loss)){
+    cat("Out-of-environment loss: ", round(x$ooEnv_loss, 10), "\n")
+    cat("Out-of-environment spectral loss: ", round(x$ooEnv_SDloss, 10), "\n")
+  }
 }
 
 

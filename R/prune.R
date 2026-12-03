@@ -93,6 +93,13 @@ prune.SDForest <- function(object, cp, X = NULL, Y = NULL, Q = NULL, pred = TRUE
   object$oob_predictions <- oob_predictions
   object$oob_SDloss <- loss(Q(Y), Q(oob_predictions))
   object$oob_loss <- loss(Y, oob_predictions)
+  
+  if(!is.null(object$envs)){
+    ooEnv_predictions <- predictOOEnv(object, X)
+    object$ooEnv_predictions <- ooEnv_predictions
+    object$ooEnv_SDloss <- loss(Q(Y), Q(ooEnv_predictions))
+    object$ooEnv_loss <- loss(Y, ooEnv_predictions)
+  }
 
   if(pred){
     # predict with all trees

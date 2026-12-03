@@ -45,6 +45,8 @@ for each complexity parameter.}
 \item{loss_path}{A \code{matrix} with the out-of-bag performance
 for each complexity parameter.}
 \item{cp_min}{The complexity parameter with the lowest out-of-bag performance.}
+\item{cp_min_all}{Named vector with the complexity parameter with the lowest loss 
+for every loss in \code{loss_path}.}
 \item{type}{Path type}
 }
 \description{

@@ -84,3 +84,5 @@ Or you can estimate a Spectrally Deconfounded Additive Model, with theoretical g
 model <- SDAM(Y ~ ., train_data)
 model
 ```
+
+
