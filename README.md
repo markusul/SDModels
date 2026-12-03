@@ -1,7 +1,7 @@
 
 <!-- README.md is generated from README.Rmd. Please edit that file -->
 
-# SDModels <a href="https://www.markus-ulmer.ch/SDModels/"><img src="man/figures/logo.png" align="right" height="120" alt="SDModels website" /></a>
+# SDModels <a href="https://markus-ulmer.ch/SDModels/"><img src="man/figures/logo.png" align="right" height="120" alt="SDModels website" /></a>
 
 <!-- badges: start -->
 
@@ -54,7 +54,7 @@ pak::pkg_install('markusul/SDModels')
 This is a basic example on how to estimate the direct effect of $X$ on
 $Y$ using SDForest. You can learn more about analyzing sparse direct
 effects estimated by SDForest in the article
-[SDForest](https://www.markus-ulmer.ch/SDModels/articles/SDForest.html).
+[SDForest](https://markus-ulmer.ch/SDModels/articles/SDForest.html).
 
 ``` r
 library(SDModels)
@@ -75,13 +75,13 @@ fit
 #> 
 #> Number of trees:  100 
 #> Number of covariates:  50 
-#> OOB loss:  0.1617913 
-#> OOB spectral loss:  0.05095329
+#> OOB loss:  0.1616563 
+#> OOB spectral loss:  0.0509305
 ```
 
 You can also estimate just one Spectrally Deconfounded Regression Tree
 using the `SDTree` function. See also the article
-[SDTree](https://www.markus-ulmer.ch/SDModels/articles/SDTree.html).
+[SDTree](https://markus-ulmer.ch/SDModels/articles/SDTree.html).
 
 ``` r
 Tree <- SDTree(Y ~ ., train_data, cp = 0.01)
@@ -90,7 +90,7 @@ Tree <- SDTree(Y ~ ., train_data, cp = 0.01)
 
 Or you can estimate a Spectrally Deconfounded Additive Model, with
 theoretical guarantees, using the `SDAM` function. See also the article
-[SDAM](https://www.markus-ulmer.ch/SDModels/articles/SDAM.html).
+[SDAM](https://markus-ulmer.ch/SDModels/articles/SDAM.html).
 
 ``` r
 model <- SDAM(Y ~ ., train_data)
