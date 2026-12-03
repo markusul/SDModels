@@ -5,6 +5,7 @@
 # History files
 .Rhistory
 .Rapp.history
+*.Rproj
 
 # Session Data files
 .RData
@@ -55,3 +56,9 @@ inst/doc
 docs
 /doc/
 /Meta/
+
+# plots drawn by the tests outside an interactive session
+Rplots.pdf
+
+# local record of devtools::submit_cran()
+CRAN-SUBMISSION
