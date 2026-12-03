@@ -223,7 +223,9 @@ SDForest <- function(formula = NULL, data = NULL, x = NULL, y = NULL, nTree = 10
   }
 
   if(!is.null(A)){
-    Qf <- function(v) get_Qf(Wf(X), Q_type, trim_quantile, q_hat, Q_scale)(Wf(v))
+    # estimated once, in a function of its own so that the stored Q does not carry this call
+    Qf <- get_Qf_anchor(X, A, gamma, list(type = Q_type, trim_quantile = trim_quantile,
+                                          q_hat = q_hat, scaling = Q_scale))
   }else{
     Qf <- get_Qf(X, Q_type, trim_quantile, q_hat, Q_scale)
   }

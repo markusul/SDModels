@@ -536,3 +536,19 @@ test_that("out-of-bag computation does not depend on n quadratically", {
                             Q_type = "no_deconfounding", verbose = FALSE))
   expect_lt(t[["elapsed"]], 60)
 })
+
+
+
+test_that("an anchor fit with predictors estimates the transformation from all covariates", {
+  set.seed(1)
+  A <- matrix(rnorm(n * 2), n)
+  Wf <- get_Wf(A, 3)
+  Q_all <- get_Qf(Wf(X), "trim", 0.5, 0, TRUE)
+  tree_A <- SDTree(x = X, y = Y, A = A, gamma = 3, predictors = 1:2, cp = 0.01)
+  tree_Q <- SDTree(x = X, y = Y, Qf = function(v) Q_all(Wf(v)), predictors = 1:2,
+                   cp = 0.01)
+  expect_equal(tree_A$predictions, tree_Q$predictions)
+  fit <- SDForest(x = X, y = Y, A = A, gamma = 3, predictors = 1:2, nTree = 2,
+                  cp = 0.1, verbose = FALSE)
+  expect_equal(c(fit$Q(Y)), c(Q_all(Wf(Y))))
+})

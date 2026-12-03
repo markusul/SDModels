@@ -314,7 +314,9 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
 
   if(is.null(Qf)){
     if(!is.null(A)){
-      Qf <- function(v) get_Qf(Wf(X[boot_index, ]), Q_type, trim_quantile, q_hat, Q_scale)(Wf(v))
+      # the transformation of the sample is estimated once and not in every call
+      Qf_W <- get_Qf(Wf(X[boot_index, ]), Q_type, trim_quantile, q_hat, Q_scale)
+      Qf <- function(v) Qf_W(Wf(v))
     }else{
       Qf <- get_Qf(X[boot_index, ], Q_type, trim_quantile, q_hat, Q_scale)
     }
