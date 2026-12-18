@@ -82,33 +82,26 @@ split_names <- function(node, var_names = NULL, digits = 2){
 }
 
 
-# finds all the reasonable splitting points in a data matrix
-find_s <- function(X, max_candidates = 100){
-  p <- ncol(X)
-  if(p == 1){
-    X <- matrix(X, ncol = 1)
-  }
+# finds the split points of each covariate that leave at least min_sample
+# observations on both sides, returns a list with one vector per covariate
+find_s <- function(X, max_candidates = 100, min_sample = 1){
+  X <- as.matrix(X)
   n <- nrow(X)
-  
-  X_sort <- apply(X, 2, sort, method = 'quick')
-  
-  if(is.null(dim(X_sort))){
-    X_sort <- matrix(X_sort, ncol = p)
-  }
-  
-  # find middle points between observed x values
-  s <- X_sort[-nrow(X_sort), ] + diff(X_sort)/2
-  
-  # for runtime reasons limit split candidates
-  if(nrow(s) > max_candidates){
-    s <- s[unique(floor(seq(1, dim(s)[1], length.out = max_candidates))), ]
-  }
-  
-  if(is.null(dim(s))){
-    matrix(s, ncol = p)
-  }else{
+  lapply(seq_len(ncol(X)), function(j){
+    x <- sort(X[, j], method = 'quick')
+    u <- unique(x)
+    if(length(u) < 2) return(numeric(0))
+    # middle points between distinct observed values
+    s <- u[-length(u)] + diff(u) / 2
+    # number of observations that go to the left child, x <= s
+    n_left <- findInterval(s, x)
+    s <- s[n_left >= min_sample & n - n_left >= min_sample]
+    # for runtime reasons limit split candidates
+    if(length(s) > max_candidates){
+      s <- s[unique(floor(seq(1, length(s), length.out = max_candidates)))]
+    }
     s
-  }
+  })
 }
 
 traverse_tree <- function(tree, X, m = 1){
@@ -401,17 +394,11 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
       X_branch <- matrix(X[boot_index[index], ], nrow = length(index))
       
       # get potential splitting candidates
-      s <- find_s(X_branch, max_candidates = max_candidates)
-      n_splits <- nrow(s)
-      
-      # remove splits resulting in to small leaves
-      if(min_sample > 1) {
-        s <- s[-c(0:(min_sample - 1), (n_splits - min_sample + 2):(n_splits+1)), ]
-      }
-      s <- matrix(s, ncol = p)
+      s <- find_s(X_branch, max_candidates = max_candidates, 
+                  min_sample = min_sample)
       
       optSplits <- lapply(1:p, function(j){
-        s_j <- unique(s[, j])
+        s_j <- s[[j]]
         E_next <- lapply(s_j, function(si) {
           E_next <- matrix(0, nrow = n, ncol = 1)
           E_next[index[X_branch[, j] > si], ] <- 1
@@ -510,12 +497,9 @@ estimate_tree <- function(boot_index, Y, X, A, max_leaves, cp, min_sample, mtry,
     # the two new partitions need to be checked for optimal splits in next iteration
     potential_splits <- c(best_branch, i + 1)
     
-    # a partition with less than min_sample observations or unique samples 
-    # are not available for further splits
+    # a partition with less than 2 * min_sample observations cannot be split
     to_small <- sapply(potential_splits, function(x){
-      new_samples <- nrow(unique(matrix(X[boot_index[as.logical(E[, x])],], nrow = sum(E[, x]))))
-      if(is.null(new_samples)) new_samples <- 0
-      (new_samples < min_sample * 2)
+      sum(E[, x]) < min_sample * 2
     })
     if(sum(to_small) > 0){
       for(el in potential_splits[to_small]){

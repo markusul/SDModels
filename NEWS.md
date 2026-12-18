@@ -1,3 +1,9 @@
+# SDModels 2.1.1
+
+## Bug fixes
+
+* `min_sample` is now a lower bound on the number of observations in every leaf, as documented. In a forest the observations are counted in the bootstrap sample of the tree. Before, the rule removed the first and last `min_sample - 1` of the proposed split points, after they had been thinned to `max_candidates`. A `min_sample` above `max_candidates / 2` therefore stopped with "subscript out of bounds" or gave a tree without a split. With tied values a leaf could hold fewer observations than `min_sample`, down to one. A node was only split if it held at least `2 * min_sample` distinct rows of covariates, so with tied rows or in a bootstrap sample the trees were smaller than `min_sample` implies. Trees fitted with `min_sample > 1` can differ from those of 2.1.0.
+
 # SDModels 2.1.0
 
 ## Bug fixes
