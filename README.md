@@ -75,8 +75,8 @@ fit
 #> 
 #> Number of trees:  100 
 #> Number of covariates:  50 
-#> OOB loss:  0.1616563 
-#> OOB spectral loss:  0.0509305
+#> OOB loss:  0.152659 
+#> OOB spectral loss:  0.04792736
 ```
 
 You can also estimate just one Spectrally Deconfounded Regression Tree
