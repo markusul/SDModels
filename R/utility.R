@@ -245,8 +245,23 @@ get_Qf <- function(X, type, trim_quantile = 0.5, q_hat = 0, scaling = TRUE){
 }
 
 get_Wf <- function(A, gamma, intercept = FALSE){
-  if(intercept) A <- cbind(1, A)
   if(gamma < 0) stop('gamma must be non-negative')
+  
+  # The dummy coding of one factor. The projection onto its column space is the 
+  # vector of group means, which needs no decomposition of A. The column space 
+  # contains the intercept already.
+  group <- dummy_groups(A)
+  if(!is.null(group)){
+    n_group <- tabulate(group)
+    Wf <- function(v){
+      v <- as.matrix(v)
+      group_means <- (rowsum(v, group, reorder = TRUE) / n_group)[group, , drop = FALSE]
+      rownames(group_means) <- NULL
+      v - (1 - sqrt(gamma)) * group_means
+    }
+    return(Wf)
+  }
+  if(intercept) A <- cbind(1, A)
   
   # only the columns that span A, the sample of a tree can leave A rank deficient
   qr_A <- qr(A)
@@ -255,6 +270,18 @@ get_Wf <- function(A, gamma, intercept = FALSE){
     v - (1 - sqrt(gamma)) * Q_prime %*% crossprod(Q_prime, v)
   }
   return(Wf)
+}
+
+# The group of every row if A is the dummy coding of one factor, a matrix of 
+# zeros with exactly one 1 in every row, and NULL otherwise. The groups are 
+# numbered from 1 without gaps, a column without a 1 is no group.
+dummy_groups <- function(A){
+  if(!is.matrix(A) || !is.numeric(A) || nrow(A) == 0 || anyNA(A)) return(NULL)
+  n <- nrow(A)
+  if(min(A) < 0 || sum(A) != n) return(NULL)
+  group <- max.col(A, ties.method = 'first')
+  if(any(A[cbind(seq_len(n), group)] != 1)) return(NULL)
+  match(group, sort(unique(group)))
 }
 
 Qf_temp <- function(v, Ue, Qf){
