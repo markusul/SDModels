@@ -38,7 +38,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="index.html">SDModels</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">2.1.0</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">2.1.1</span>
       </span>
     </div>
 
@@ -55,7 +55,7 @@
   </a>
   <ul class="dropdown-menu" role="menu">
 <li>
-      <a href="articles/AnchorForest.html">AnchorForest</a>
+      <a href="articles/AnchorForest.html">Nonlinear anchor regression with random forests</a>
     </li>
     <li>
       <a href="articles/Runtime.html">Runtime</a>
@@ -140,8 +140,8 @@
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Number of trees:  100 </span></span>
 <span><span class="co">#&gt; Number of covariates:  50 </span></span>
-<span><span class="co">#&gt; OOB loss:  0.1616563 </span></span>
-<span><span class="co">#&gt; OOB spectral loss:  0.0509305</span></span></code></pre></div>
+<span><span class="co">#&gt; OOB loss:  0.152659 </span></span>
+<span><span class="co">#&gt; OOB spectral loss:  0.04792736</span></span></code></pre></div>
 <p>You can also estimate just one Spectrally Deconfounded Regression Tree using the <code>SDTree</code> function. See also the article <a href="https://markus-ulmer.ch/SDModels/articles/SDTree.html" class="external-link">SDTree</a>.</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">Tree</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/SDTree.html">SDTree</a></span><span class="op">(</span><span class="va">Y</span> <span class="op">~</span> <span class="va">.</span>, <span class="va">train_data</span>, cp <span class="op">=</span> <span class="fl">0.01</span><span class="op">)</span></span>

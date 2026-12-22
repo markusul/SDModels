@@ -17,7 +17,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="../index.html">SDModels</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">2.1.0</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">2.1.1</span>
       </span>
     </div>
 
@@ -32,7 +32,7 @@
     <span class="caret"></span>
   </a>
   <ul class="dropdown-menu" role="menu"><li>
-      <a href="../articles/AnchorForest.html">AnchorForest</a>
+      <a href="../articles/AnchorForest.html">Nonlinear anchor regression with random forests</a>
     </li>
     <li>
       <a href="../articles/Runtime.html">Runtime</a>
@@ -70,7 +70,19 @@
     </div>
 
     <div class="section level2">
-<h2 class="page-header" data-toc-text="2.1.0" id="sdmodels-210">SDModels 2.1.0<a class="anchor" aria-label="anchor" href="#sdmodels-210"></a></h2>
+<h2 class="page-header" data-toc-text="2.1.1" id="sdmodels-211">SDModels 2.1.1<a class="anchor" aria-label="anchor" href="#sdmodels-211"></a></h2>
+<div class="section level3">
+<h3 id="improvements-2-1-1">Improvements<a class="anchor" aria-label="anchor" href="#improvements-2-1-1"></a></h3>
+<ul><li>An anchor that is the dummy coding of one factor, with one column per group and exactly one 1 in every row, is projected by group means and no longer by a QR decomposition of <code>A</code>. <code><a href="../reference/SDTree.html">SDTree()</a></code> and <code><a href="../reference/SDForest.html">SDForest()</a></code> are much faster with such an anchor. The loss of every split is the same up to rounding, so the trees are the same unless two splits tie. On the bike sharing data of the article on the Anchor Forest, with 731 days as groups, a forest is fitted about 30 times faster.</li>
+</ul></div>
+<div class="section level3">
+<h3 id="bug-fixes-2-1-1">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-2-1-1"></a></h3>
+<ul><li>
+<code>min_sample</code> is now a lower bound on the number of observations in every leaf, as documented. In a forest the observations are counted in the bootstrap sample of the tree. Before, the rule removed the first and last <code>min_sample - 1</code> of the proposed split points, after they had been thinned to <code>max_candidates</code>. A <code>min_sample</code> above <code>max_candidates / 2</code> therefore stopped with “subscript out of bounds” or gave a tree without a split. With tied values a leaf could hold fewer observations than <code>min_sample</code>, down to one. A node was only split if it held at least <code>2 * min_sample</code> distinct rows of covariates, so with tied rows or in a bootstrap sample the trees were smaller than <code>min_sample</code> implies. Trees fitted with <code>min_sample &gt; 1</code> can differ from those of 2.1.0.</li>
+</ul></div>
+</div>
+    <div class="section level2">
+<h2 class="page-header" data-toc-text="2.1.0" id="sdmodels-210">SDModels 2.1.0<small>2026-12-03</small><a class="anchor" aria-label="anchor" href="#sdmodels-210"></a></h2>
 <div class="section level3">
 <h3 id="bug-fixes-2-1-0">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-2-1-0"></a></h3>
 <ul><li>SDForest no longer discards a tree when the estimation of the tree emits a warning. Before, the fit stopped with “Tree is empty or not constructed properly”. Warnings from the trees are now reported once per distinct message, together with the number of trees that raised it.</li>

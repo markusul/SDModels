@@ -36,7 +36,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="../index.html">SDModels</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">2.1.0</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">2.1.1</span>
       </span>
     </div>
 
@@ -53,7 +53,7 @@
   </a>
   <ul class="dropdown-menu" role="menu">
 <li>
-      <a href="../articles/AnchorForest.html">AnchorForest</a>
+      <a href="../articles/AnchorForest.html">Nonlinear anchor regression with random forests</a>
     </li>
     <li>
       <a href="../articles/Runtime.html">Runtime</a>
@@ -191,15 +191,12 @@ prediction close to the observed
 <p>Now, we can directly look at the estimated trees. On top is the true
 underlying random regression tree, and below are the two estimated
 trees. In the middle is the SDTree and on the bottom is the plain
-classical regression tree. The SDTree uses all the causal parents of
+classical regression tree. The SDTree splits only on the causal parents
+of
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>Y</mi><annotation encoding="application/x-tex">Y</annotation></semantics></math>
-for the first few splits. In addition to a tree that results in a
-similar partition as the true causal function one of the leaves is split
-using the spurious covariate
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>X</mi><mn>458</mn></msub><annotation encoding="application/x-tex">X_{458}</annotation></semantics></math>.
-The classical regression tree on the other hand uses no causal variable
-at all, but only spurious covariates. This might result in a more
-predictive estimation, but has no causal meaning and would predict
+and uses all of them. The classical regression tree on the other hand
+makes its first splits on spurious covariates. This might result in a
+more predictive estimation, but has no causal meaning and would predict
 completely wrong in interventional settings.</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">dat</span><span class="op">$</span><span class="va">tree</span>, main <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/expression.html" class="external-link">expression</a></span><span class="op">(</span><span class="op">{</span><span class="va">f</span><span class="op">^</span><span class="fl">0</span><span class="op">}</span> <span class="op">(</span><span class="va">X</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
