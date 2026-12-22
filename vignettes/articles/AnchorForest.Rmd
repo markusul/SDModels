@@ -1,71 +1,943 @@
 ---
-title: "AnchorForest"
+title: "Nonlinear anchor regression with random forests"
 output: rmarkdown::html_vignette
 bibliography: '`r system.file("REFERENCES.bib", package="SDModels")`'
+references:
+- id: FanaeeT2013BikeSharing
+  type: dataset
+  author:
+  - family: Fanaee-T
+    given: Hadi
+  issued: 2013
+  title: Bike Sharing
+  publisher: UCI Machine Learning Repository
+  DOI: 10.24432/C5W894
 vignette: >
-  %\VignetteIndexEntry{AnchorForest}
+  %\VignetteIndexEntry{Nonlinear anchor regression with random forests}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
----
 ---
 
 ```{r, include = FALSE}
 knitr::opts_chunk$set(
   collapse = TRUE,
-  comment = "#>"
+  comment = "#>",
+  fig.width = 9,
+  fig.asp = 0.47,
+  dpi = 120,
+  out.width = "100%"
+)
+
+# The forests of this page need min_sample as the smallest number of observations in a leaf.
+stopifnot("this article needs SDModels 2.1.1 or later" = packageVersion("SDModels") >= "2.1.1")
+
+# The code of the bike study and of the linear estimator lives in the script bike.R.
+# The chunks with the option code = from_script() show and run its parts.
+bike_script <- readLines("bike.R")
+from_script <- function(label){
+  start <- grep("^## ---- ", bike_script)
+  i <- which(bike_script[start] == paste("## ----", label))
+  end <- c(start[-1] - 1, length(bike_script))[i]
+  code <- bike_script[(start[i] + 1):end]
+  code[seq_len(max(which(nzchar(code))))]
+}
+```
+
+The Anchor Forest is a random forest that minimizes the anchor loss of @Rothenhausler2021AnchorCausality.
+Anchor regression gives up some accuracy on the training data to protect predictions against distribution shifts.
+It protects against shift of an anchor, an at train-time observed variable that drives heterogeneity in the data, such as the day, the hospital or the patient of a measurement.
+
+Anchor regression was developed for linear models.
+@Rothenhausler2021AnchorCausality and @Buhlmann2020InvarianceRobustness define a nonlinear version by the same loss, and @Buhlmann2020InvarianceRobustness and @londschien2025domain compute it by gradient boosting.
+The Anchor Forest minimizes the anchor loss directly.
+Its trees are grown on the anchor loss with the algorithm of spectrally deconfounded trees [@ulmer2025spectrallydeconfoundedrandomforests], which works for every linear transformation of the residuals.
+The result is a random forest with one additional tuning parameter, the strength $\gamma$ of the anchor regularization.
+
+This article defines the loss, describes how `SDModels` fits the forest, and studies the forest on two data sets.
+The first study reproduces the bike sharing figure of @Rothenhausler2021AnchorCausality and puts the forest next to it.
+A $\gamma$ above one lowers the error on the hardest days for the linear model and for the forest, and it changes the dependence of both models on the covariates in the same direction.
+
+## Anchor regression
+
+Let $\mathbf{Y} \in \mathbb{R}^n$ be the response, $\mathbf{X} \in \mathbb{R}^{n \times p}$ the covariates and $\mathbf{A} \in \mathbb{R}^{n \times q}$ the anchor.
+Let $\Pi_{\mathbf{A}}$ be the orthogonal projection onto the column space of $\mathbf{A}$ and $I$ the identity matrix.
+For a regression function $f$ with residuals $\mathbf{r} = \mathbf{Y} - f(\mathbf{X})$, the anchor loss with regularization parameter $\gamma \geq 0$ is
+$$
+\ell_\gamma(f) = \frac{1}{n} \left( \lVert (I - \Pi_{\mathbf{A}}) \mathbf{r} \rVert_2^2 + \gamma \lVert \Pi_{\mathbf{A}} \mathbf{r} \rVert_2^2 \right).
+$$
+The first term measures the variation of the residuals that the anchor does not explain, and the second term measures the variation that it explains.
+For $\gamma = 1$ the two terms add up to the mean squared error.
+For $\gamma > 1$ residuals that vary with the anchor cost more, and the fit trades accuracy on the training data for residuals that depend less on the anchor.
+For $\gamma < 1$ they cost less, and $\gamma = 0$ fits only the variation that the anchor does not explain.
+
+A categorical anchor is coded by one dummy column per group.
+The projection $\Pi_{\mathbf{A}} \mathbf{r}$ then replaces every residual by the mean residual of its group, and the second term penalizes groups in which the model is wrong on average.
+An example is the prediction of a health outcome from repeated measurements of many patients, with the patient as anchor.
+Least squares minimizes the error averaged over all measurements.
+Anchor regression with $\gamma > 1$ lowers the error for the patients whose outcomes are hardest to predict, at the price of a larger error for the others.
+
+The two terms combine into one transformation of the residuals.
+Since $\Pi_{\mathbf{A}}$ and $I - \Pi_{\mathbf{A}}$ project onto orthogonal spaces,
+$$
+\ell_\gamma(f) = \frac{1}{n} \lVert W_\gamma (\mathbf{Y} - f(\mathbf{X})) \rVert_2^2 \quad \text{with} \quad W_\gamma = I - (1 - \sqrt{\gamma}) \Pi_{\mathbf{A}}.
+$$
+The function `get_W()` returns the matrix $W_\gamma$.
+For a linear function $f(\mathbf{X}) = \mathbf{X} b$ with coefficient vector $b$, the minimizer of the anchor loss is the least squares fit of $W_\gamma \mathbf{Y}$ on $W_\gamma \mathbf{X}$ [@Rothenhausler2021AnchorCausality].
+Both studies below use this linear estimator as a baseline.
+The following function computes it for a categorical anchor, where the projection is the vector of group means.
+
+```{r anchor-lm, code = from_script("anchor-lm")}
+```
+
+**Guarantees.**
+For linear $f$, @Rothenhausler2021AnchorCausality show that the minimizer of the population anchor loss minimizes the worst case mean squared error over a class of shift interventions on the anchor, and that this class grows with $\gamma$.
+No such result is known for nonlinear $f$.
+@Buhlmann2020InvarianceRobustness shows for the limit $\gamma \to \infty$ that a function whose residuals are uncorrelated with the anchor has residuals with the same mean under every intervention on the anchor, provided that the conditional mean of the residuals is linear in the anchor.
+This condition holds for a dummy coded categorical anchor.
+For a finite $\gamma$ and nonlinear $f$ the loss is a regularizer whose effect has to be checked on data, which is what the two studies below do.
+
+## The Anchor Forest
+
+A regression tree is a step function $f(x) = \sum_{m = 1}^{M} c_m 1\{x \in R_m\}$ with regions $R_1, \ldots, R_M$ that partition the covariate space and levels $c_1, \ldots, c_M$.
+On the training data it is $f(\mathbf{X}) = \mathcal{P} c$, where the matrix $\mathcal{P} \in \{0, 1\}^{n \times M}$ indicates the region of every observation and $c \in \mathbb{R}^M$ is the vector of levels.
+An anchor tree minimizes
+$$
+\frac{1}{n} \lVert W_\gamma (\mathbf{Y} - \mathcal{P} c) \rVert_2^2
+$$
+over the partition and the levels.
+The tree grows greedily.
+At every step it makes the split that decreases the anchor loss the most and then estimates all levels again by least squares of $W_\gamma \mathbf{Y}$ on $W_\gamma \mathcal{P}$.
+This is the algorithm of the spectrally deconfounded tree [@ulmer2025spectrallydeconfoundedrandomforests] with $W_\gamma$ in place of the spectral transformation, see the [article on the SDTree](SDTree.html).
+The levels are not the means of the leaves, because $W_\gamma$ couples observations of different leaves that share values of the anchor.
+For the same reason the loss cannot be minimized by a standard tree on transformed data, as it can in the linear case.
+
+The Anchor Forest averages anchor trees that are grown on bootstrap samples, with a random subset of the covariates available at every split, as in a random forest [@Breiman2001RandomForests].
+Every tree computes $W_\gamma$ from the rows of the anchor that are in its bootstrap sample.
+The anchor is needed for training only.
+A fitted forest predicts from the covariates alone.
+
+The functions `SDTree()` and `SDForest()` fit anchor trees and forests when the arguments `A` and `gamma` are given.
+The following conventions matter in practice.
+
+- The anchor `A` is a numeric matrix with one row per observation. A categorical anchor is passed as dummy columns, for example from `model.matrix()`.
+- The column space of `A` is used as given and no intercept is added. The dummy columns of all groups span the constant vector. A continuous anchor spans it only if it has a column of ones.
+- If the constant vector is in the column space of `A`, the mean of the residuals is weighted by $\gamma$ as well, and $\gamma = 0$ is not possible, because $W_0$ maps the constant vector to zero.
+- The argument `gamma` should be chosen by out-of-environment cross-validation, as in the two studies below. With `envs` and `nTree_leave_out`, `SDForest()` grows trees without each environment and returns their predictions for it in `ooEnv_predictions`. A good value depends strongly on the data and on the distribution shift that is expected for new data.
+- The choice `Q_type = "no_deconfounding"` gives the anchor loss alone. With another `Q_type`, the spectral transformation is estimated on the anchor transformed covariates and applied after $W_\gamma$.
+- A forest predicts a constant outside the range of the training covariates. It cannot follow a shift that moves the covariates beyond this range, whatever the value of $\gamma$. The simulation below shows this limit.
+
+## Bike sharing data
+
+The first study reproduces the bike sharing figure of @Rothenhausler2021AnchorCausality and puts the Anchor Forest next to it.
+It asks whether a $\gamma$ above one lowers the prediction error on the hardest days, how much the nonlinear fit of the forest adds to linear anchor regression, and what the regularization changes in the fitted functions.
+A $\gamma$ above one lowers the error on the hardest days for both models.
+The forest, whose trees are small, has a lower error on the hardest days than the linear model.
+The regularization changes both models in the same direction, a weaker dependence on the humidity and a reversed dependence on the wind speed.
+
+**Data.**
+The data are 17,379 hourly counts of bike rentals in Washington D.C. on 731 days of the years 2011 and 2012 [@FanaeeT2013BikeSharing].
+The response is the square root of the count, from which the effects of holiday and weekday are removed with a linear model.
+The covariates are the temperature, the feeling temperature, the humidity and the wind speed.
+The anchor is the day, coded by 731 dummy columns.
+The days are split into five consecutive blocks.
+
+```{r bike-data, eval = FALSE, code = from_script("bike-data")}
+```
+
+```{r bike-runs, include = FALSE}
+# The text on the methods gives numbers of the two runs of bike.R, so their results are read here already.
+bike_runs <- lapply(c(forest = "bike_results_min600.rds", min300 = "bike_results_min300.rds"), readRDS)
+parts <- c("min_leaf", "n_tree", "n_tree_refit", "leaves", "days", "all_hours", "refit")
+stopifnot(
+  "bike_results_min600.rds and bike_results_min300.rds have to be written by the current bike.R, which has to run until it has finished" =
+    all(sapply(bike_runs, function(r) all(parts %in% names(r)))) &&
+    identical(unname(sapply(bike_runs, function(r) r$min_leaf)), c(600, 300)),
+  "the forests have to be fitted with SDModels 2.1.1 or later, where min_sample is the smallest number of observations in a leaf" =
+    all(sapply(bike_runs, function(r) all(package_version(r$version) >= "2.1.1")))
+)
+n_tree_block <- bike_runs$forest$n_tree
+# the grid of the forests is every k-th value of the grid of the linear model
+k_grid <- round(mean(diff(log(bike_runs$forest$gamma_forest))) / mean(diff(log(bike_runs$forest$gamma))))
+every_text <- c("every", "every second", "every third", "every fourth", "every fifth")[k_grid]
+# the mean number of leaves per tree, from the forest with the fewest to the one with the most
+leaf_text <- sapply(bike_runs, function(r){
+  leaves <- round(range(r$leaves))
+  if(leaves[1] == leaves[2]) as.character(leaves[1]) else paste(leaves[1], "to", leaves[2])
+})
+# hours of the four blocks of a fit per leaf
+hours_leaf <- 0.8 * nrow(bike_runs$forest$all_hours) / mean(bike_runs$forest$leaves)
+```
+
+**Methods and evaluation.**
+Each model is fitted on four blocks and predicts the fifth, so every day is predicted by a model that has not seen it.
+The prediction error of a day is the mean squared error over its hours, an estimate of $\mathbb{E}[(Y - \hat{f}(X))^2 \mid \text{day}]$ for the fitted model $\hat{f}$.
+We report the quantiles of this error over the 731 days.
+The upper quantiles are the errors on the hardest days.
+
+The linear model is fitted on the grid of the paper.
+The paper draws its figure against the factor that multiplies the projected part of the data, as its [published code](https://github.com/rothenhaeusler/anchor-regression) shows, and this factor is $\sqrt{\gamma}$ in the notation of the paper and of this article.
+The axis of that figure runs from 0.14 to 20, which corresponds to values of $\gamma$ from 0.018 to 403.
+
+```{r bike-linear, eval = FALSE, code = from_script("bike-linear")}
+```
+
+For the forest, `SDForest()` leaves the blocks out in one call.
+With the arguments `envs` and `nTree_leave_out` it grows `r n_tree_block` trees without each block, and `ooEnv_predictions` holds for every observation the prediction of the trees that have not seen its block.
+The forests are fitted for `r length(bike_runs$forest$gamma_forest)` values of $\gamma$, `r every_text` value of the grid of the linear model.
+
+The trees of the forest are small.
+With `min_sample = 600` each leaf contains at least 600 samples, and the trees of a forest then have `r leaf_text[["forest"]]` leaves on average, with about `r format(round(hours_leaf, -2), big.mark = ",")` hours per leaf.
+For comparison the study is repeated with larger trees, with `min_sample = 300`, which gives `r leaf_text[["min300"]]` leaves.
+
+```{r bike-forest, eval = FALSE, code = from_script("bike-forest")}
+```
+
+```{r bike-quantiles, eval = FALSE, code = from_script("bike-quantiles")}
+```
+
+Each forest has `r 5 * n_tree_block` trees that are grown on about 13,900 observations, and the whole study takes about an hour on 12 cores.
+The chunks above are therefore not evaluated when this page is built.
+They are the code of the script [`bike.R`](https://github.com/markusul/SDModels/blob/main/vignettes/articles/bike.R), which fits one forest per value of $\gamma$ for each of the two sizes of the trees, saves its predictions, and writes the quantiles of the daily error to one file per size.
+The page reads these files.
+
+```{r bike-results}
+# the runs with min_sample = 600 and with min_sample = 300
+bike_results <- readRDS("bike_results_min600.rds")
+bike_sizes <- list(min300 = readRDS("bike_results_min300.rds"))
+gamma_seq <- bike_results$gamma
+gamma_forest <- bike_results$gamma_forest
+
+# one quantile of the daily error as a function of gamma
+bike_quantile <- function(model, prob, results = bike_results){
+  results[[model]][which.min(abs(results$probs - prob)), ]
+}
+```
+
+```{r bike-style, include = FALSE}
+col_model <- c(linear = "#f47230", forest = "#257de0")
+name_model <- c(linear = "Linear anchor regression", forest = "Anchor Forest")
+# the forest with the larger trees
+col_size <- "#74aaea"
+col_text <- "#191919"
+col_axis <- "#666666"
+col_grid <- "#e6e6e6"
+
+# empty panel with a light horizontal grid, the vertical axis is labelled from the value from upwards
+panel <- function(xlim, ylim, xlab, ylab, main = "", log = "", at = NULL, from = -Inf){
+  plot(NA, xlim = xlim, ylim = ylim, log = log, xlab = xlab, ylab = ylab, main = main,
+       axes = FALSE, font.main = 1, cex.main = 1.05, col.lab = col_text, col.main = col_text)
+  ticks <- axTicks(2)[axTicks(2) >= from]
+  abline(h = ticks, col = col_grid, lwd = 1)
+  axis(1, at = at, labels = if(is.null(at)) TRUE else as.character(at),
+       col = col_axis, col.axis = col_axis, lwd = 0, lwd.ticks = 1)
+  axis(2, at = ticks, col = col_axis, col.axis = col_axis, lwd = 0, lwd.ticks = 0, las = 1)
+}
+
+cap_bike_fan <- paste0("A moderate &gamma; above one lowers the error on the hardest days and raises it on most other days, for the linear model and for the forest. The left panel reproduces the figure of the paper, whose axis is shown on top. Each grey line is one quantile of the daily mean squared error over the 731 days, from the 0.5% quantile at the bottom to the 99.5% quantile at the top, and the coloured line is the median. The forest has small trees, with ", leaf_text[["forest"]], " leaves. The vertical line marks &gamma; = 1, where the models are least squares and a random forest.")
+cap_sim <- "The anchor regularization moves error from the patients with an extreme state to the patients with a state near zero, and the &gamma; with the smallest error grows with the state. Each line is the mean squared error of the new patients in one group of states against &gamma;. The labels give the absolute value of the state, the unobserved variable in which the patients differ. Solid lines are groups within the range of the states of the training patients and dashed lines are groups beyond it. For states above 3 the error of the forest stays far above that of the linear model from &gamma; = 1 on. A circle marks the smallest error of a group, and the vertical line marks &gamma; = 1. Both axes are logarithmic."
+cap_dep <- "The Anchor Forest depends more steeply on the marker than the random forest, and both level off towards the ends of the training data. The lines show the centred partial dependence of the two forests on the marker and on the covariate with the nonlinear effect. The grey lines are the effect of the state, the mean of the outcome given the marker and the true effect of the covariate. The ticks at the bottom are the values in the training data."
+```
+
+**Results.**
+A moderate $\gamma$ above one lowers the error on the hardest days and raises it on most other days, for the linear model and for the forest.
+
+```{r bike-fan, echo = FALSE, fig.asp = 0.52, fig.cap = cap_bike_fan, fig.alt = "Two panels with the quantiles of the daily mean squared error against gamma on a logarithmic axis, one for linear anchor regression and one for the Anchor Forest."}
+par(mfrow = c(1, 2), mar = c(4.2, 4.4, 5.4, 1))
+ylim <- c(0, max(bike_results$linear, bike_results$forest))
+gamma_model <- list(linear = gamma_seq, forest = gamma_forest)
+paper_axis <- c(0.2, 0.5, 1, 2, 5, 10, 20)
+for(model in c("linear", "forest")){
+  panel(range(gamma_seq), ylim, expression(gamma), "Daily mean squared error", log = "x",
+        at = c(0.02, 0.1, 1, 10, 100, 400))
+  title(name_model[model], line = 4, font.main = 1, cex.main = 1.05, col.main = col_text)
+  matlines(gamma_model[[model]], t(bike_results[[model]]), lty = 1, lwd = 0.6,
+           col = grey(0.35, 0.45))
+  abline(v = 1, col = col_axis, lwd = 1)
+  lines(gamma_model[[model]], bike_quantile(model, 0.5), col = col_model[model], lwd = 3)
+  axis(3, at = paper_axis^2, labels = paper_axis, col = col_axis, col.axis = col_axis,
+       lwd = 0, lwd.ticks = 1, cex.axis = 0.85)
+  mtext(expression("axis of the paper, " * sqrt(gamma)), 3, line = 2.2, cex = 0.85, col = col_axis)
+  if(model == "linear")
+    legend("topright", c("quantiles, 0.5% to 99.5%", "median"), lty = 1, lwd = c(1, 3),
+           col = c(grey(0.35), col_model[model]), bty = "n", text.col = col_text, cex = 0.9)
+}
+```
+
+```{r bike-numbers, include = FALSE}
+top <- list(linear = bike_quantile("linear", 0.995), forest = bike_quantile("forest", 0.995))
+med <- list(linear = bike_quantile("linear", 0.5), forest = bike_quantile("forest", 0.5))
+# the forest with the larger trees
+for(size in names(bike_sizes)){
+  top[[size]] <- bike_quantile("forest", 0.995, bike_sizes[[size]])
+  med[[size]] <- bike_quantile("forest", 0.5, bike_sizes[[size]])
+}
+one <- c(linear = which.min(abs(gamma_seq - 1)), forest = which.min(abs(gamma_forest - 1)))
+best <- sapply(top, which.min)
+# the linear model at the values of gamma of the forests
+at_forest <- sapply(gamma_forest, function(g) which.min(abs(gamma_seq - g)))
+num <- function(x, digits = 1) formatC(x, format = "f", digits = digits)
+
+last <- length(gamma_forest)
+# the values of gamma around the best one at which the 99.5% quantile of the forest is within 2 of its minimum
+near <- top$forest < min(top$forest) + 2
+flat <- near & cumsum(!near) == cumsum(!near)[best["forest"]]
+# the values of gamma at which a forest is below the linear model, and the largest gamma up to which
+# it is below the linear model for every gamma
+below <- list(top = top$forest < top$linear[at_forest], med = med$forest < med$linear[at_forest],
+              top300 = top$min300 < top$linear[at_forest])
+up_to <- lapply(below, function(b) gamma_forest[if(all(b)) length(b) else which(!b)[1] - 1])
+# In words, the values of gamma at which a forest is below the linear model. The argument is the forest
+# minus the linear model, and the largest gamma is printed with the given number of digits.
+below_text <- function(x, digits){
+  b <- x < 0
+  if(all(b)) return("for every value of $\\gamma$")
+  sprintf("for %d of the %d values of $\\gamma$, among them all values up to %s, and above it by at most %s for the others",
+          sum(b), length(b), num(gamma_forest[which(!b)[1] - 1], digits), num(max(x[!b])))
+}
+# the values of gamma at which the forest is below the smallest median and the smallest 99.5% quantile
+# that the linear model reaches for any gamma
+both <- which(med$forest < min(med$linear) & top$forest < min(top$linear))
+both_text <- if(length(both) == 1){
+  sprintf("$\\gamma = %s$", num(gamma_forest[both], 2))
+}else{
+  sprintf("the %d values of $\\gamma$ from %s to %s", length(both), num(min(gamma_forest[both]), 2),
+          num(max(gamma_forest[both]), 2))
+}
+# the quantiles at which the forest is below the linear model, each model with its best gamma
+below_best <- sum(bike_results$forest[, best["forest"]] < bike_results$linear[, best["linear"]])
+# the values of gamma at which the smaller trees have the lower 99.5% quantile of the two forests
+smaller <- top$forest < top$min300
+
+cap_bike_cmp <- paste0("The Anchor Forest with the small trees has a lower error on the hardest days than linear anchor regression ", if(all(below$top)) "for every &gamma;" else "for all but the largest &gamma;", ", and of the two forests it has the lower error on these days. The panels show the median and the 99.5% quantile of the daily mean squared error over the 731 days. The thick blue line is the forest of the figure above, and the thin blue line is the forest with larger trees. The legend gives the number of leaves per tree. The vertical axes are logarithmic and do not start at zero.")
+# the number of values of gamma at which a comparison holds, in words
+count_text <- function(x) if(all(x)) "every value" else sprintf("%d of the %d values", sum(x), length(x))
+```
+
+For the linear model, the 99.5% quantile of the daily error falls from `r num(top$linear[one["linear"]])` at $\gamma = 1$, which is least squares, to `r num(top$linear[best["linear"]])` at $\gamma = `r num(gamma_seq[best["linear"]], 2)`$, and it is at most `r num(max(top$linear[gamma_seq > gamma_seq[best["linear"]]]))` for every larger $\gamma$.
+For the forest, it falls from `r num(top$forest[one["forest"]])` at $\gamma = 1$, the random forest, to `r num(top$forest[best["forest"]])` at $\gamma = `r num(gamma_forest[best["forest"]], 2)`$, where it is smallest.
+Over the same range the median of the forest rises from `r num(med$forest[one["forest"]])` to `r num(med$forest[best["forest"]])`.
+The minimum of the forest is not sharply determined.
+The 99.5% quantile depends on a handful of days, and between $\gamma = `r num(min(gamma_forest[flat]), 2)`$ and $\gamma = `r num(max(gamma_forest[flat]), 2)`$ it stays between `r num(min(top$forest[flat]))` and `r num(max(top$forest[flat]))`.
+
+A large $\gamma$ raises the error of the forest again.
+At the largest $\gamma$ its 99.5% quantile is `r num(top$forest[last])` and its median is `r num(med$forest[last])`, against `r num(top$linear[at_forest][last])` and `r num(med$linear[at_forest][last])` for the linear model.
+
+```{r bike-compare, echo = FALSE, fig.asp = 0.44, fig.cap = cap_bike_cmp, fig.alt = "Two panels with the median and the 99.5% quantile of the daily mean squared error against gamma, each with one line for linear anchor regression and one line for each of the two Anchor Forests."}
+par(mfrow = c(1, 2), mar = c(4.2, 4.4, 2.4, 1))
+for(prob in c(0.5, 0.995)){
+  q <- cbind(linear = bike_quantile("linear", prob)[at_forest], forest = bike_quantile("forest", prob),
+             sapply(bike_sizes, function(results) bike_quantile("forest", prob, results)))
+  panel(range(gamma_forest), range(q), expression(gamma), "Daily mean squared error",
+        main = if(prob == 0.5) "Median day" else "Hardest days, 99.5% quantile", log = "xy",
+        at = c(0.02, 0.1, 1, 10, 100, 400))
+  abline(v = 1, col = col_axis, lwd = 1)
+  lines(gamma_forest, q[, "min300"], col = col_size, lwd = 2)
+  lines(gamma_forest, q[, "linear"], col = col_model["linear"], lwd = 3, lty = 2)
+  lines(gamma_forest, q[, "forest"], col = col_model["forest"], lwd = 3)
+  if(prob == 0.995)
+    legend("topright", c(name_model[["linear"]], paste("Forest,", leaf_text, "leaves")),
+           lty = c(2, 1, 1), lwd = c(3, 3, 2), col = c(col_model, col_size), bty = "n",
+           text.col = col_text, cex = 0.9, seg.len = 3)
+}
+```
+
+The forest has a lower error on the hardest days than the linear model.
+At $\gamma = 1$ its 99.5% quantile is `r num(top$forest[one["forest"]])`, against `r num(top$linear[one["linear"]])` for least squares, and its median is `r num(med$forest[one["forest"]])` against `r num(med$linear[one["linear"]])`.
+At the best $\gamma$ of each model the 99.5% quantile is `r num(top$forest[best["forest"]])` against `r num(top$linear[best["linear"]])`, the median is `r num(med$forest[best["forest"]])` against `r num(med$linear[best["linear"]])`, and the forest has the lower error at `r below_best` of the 199 quantiles.
+The 99.5% quantile of the forest is below that of the linear model `r below_text(top$forest - top$linear[at_forest], 0)`.
+The median of the forest is below that of the linear model `r below_text(med$forest - med$linear[at_forest], 1)`.
+For `r both_text` the forest is below the smallest median and below the smallest 99.5% quantile that the linear model reaches for any $\gamma$.
+
+**Size of the trees.**
+The size of the trees matters as well.
+At $\gamma = 1$ the 99.5% quantile is `r num(top$min300[one["forest"]])` with `min_sample = 300` and `r num(top$forest[one["forest"]])` for the smaller trees, and at the best $\gamma$ of each forest it is `r num(min(top$min300))` and `r num(min(top$forest))`.
+The smaller trees have the lower 99.5% quantile for `r count_text(smaller)` of $\gamma$.
+At the largest $\gamma$ it is `r num(top$min300[last])` with `min_sample = 300`, against `r num(top$forest[last])` for the smaller trees and `r num(top$linear[at_forest][last])` for the linear model.
+
+The two values of `min_sample` were chosen after earlier runs of this study with other sizes of the trees.
+Among them were forests of fully grown trees, the default of `SDForest()`, which did not improve on the linear model.
+The forest of the figures has the lower error on the hardest days of the two sizes, so its margin over the linear model is selected on the held-out blocks and is optimistic.
+The forest with `min_sample = 300` is also below the linear model at the 99.5% quantile, `r if(all(below$top300)) "for every value of $\\gamma$" else sprintf("for every $\\gamma$ up to %s", num(up_to$top300))`.
+
+Which $\gamma$ and which size of the trees to use depends on the quantile that matters in the application.
+The out-of-environment predictions give the whole curve from the training data alone, so both can be chosen without further data.
+
+**Importance and dependence.**
+The quantiles do not show what the regularization changes in the fitted functions.
+For this we fit two forests on all 731 days, the random forest with $\gamma = 1$ and the Anchor Forest with $\gamma = `r num(gamma_forest[best["forest"]], 2)`$, each with `r bike_results$n_tree_refit` small trees.
+The importance of a covariate in `var_importance` is the decrease of the anchor loss from the splits on this covariate.
+The partial dependence from `partDependence()` is the prediction as a function of one covariate, averaged over the other covariates, here over 500 hours of the data.
+
+```{r bike-refit, eval = FALSE, code = from_script("bike-refit")}
+```
+
+The linear models for comparison are fitted on all days with `anchor_lm()`.
+With the day as anchor, the first term of the anchor loss holds the differences within the days and the second term the differences between the days.
+A $\gamma$ near zero therefore gives the regression within the days, a very large $\gamma$ the regression between the days, and $\gamma$ moves the linear fit from one to the other.
+
+```{r bike-dep-numbers, include = FALSE}
+refit <- bike_results$refit
+gamma_best <- bike_results$gamma_best
+bike_covariates <- names(refit[[1]]$dependence)
+bike_labels <- c(temp = "Temperature", atemp = "Feeling temperature", hum = "Humidity", windspeed = "Wind speed")
+
+# share of each covariate in the importance of a forest
+bike_importance <- sapply(refit, function(f) f$importance / sum(f$importance))
+# slope of a line through the partial dependence of a forest on a covariate
+bike_slope <- sapply(refit, function(f) sapply(f$dependence, function(d) coef(lm(d$y ~ d$x))[[2]]))
+# coefficients of the linear models, ordered by gamma
+bike_beta <- bike_results$beta[bike_covariates, ]
+k_ls <- which(bike_results$gamma_beta == 1)
+k_anchor <- which.min(abs(bike_results$gamma_beta - gamma_best[["linear"]]))
+# range of the partial dependence of a forest on a covariate
+bike_range <- sapply(refit, function(f) sapply(f$dependence, function(d) diff(range(d$y))))
+# the vertical extent of the two centred curves of a covariate in the figure of the dependence
+dep_span <- sapply(bike_covariates, function(j){
+  diff(range(sapply(refit, function(f) f$dependence[[j]]$y - mean(f$dependence[[j]]$y))))
+})
+
+# Two groups of days by the out-of-environment error of the random forest, the days around its median
+# and the days with the largest error, and the hours of these days.
+n_group <- ceiling(0.05 * nrow(bike_results$days))
+rank_day <- rank(bike_results$days$forest_one, ties.method = "first")
+day_group <- list(median = abs(rank_day - (length(rank_day) + 1) / 2) < n_group / 2,
+                  hardest = rank_day > length(rank_day) - n_group)
+hours_group <- lapply(day_group, function(g){
+  bike_results$all_hours[bike_results$all_hours$dteday %in% bike_results$days$day[g], ]
+})
+# density of a covariate on the unit interval, the mass beyond the two ends is reflected back
+unit_density <- function(x, bw){
+  d <- density(c(x, -x, 2 - x), bw = bw, from = 0, to = 1, n = 512)
+  data.frame(x = d$x, y = 3 * d$y)
+}
+col_days <- c(median = grey(0.78), hardest = col_text)
+# the share of its area that the density of a covariate on the hardest days has in common with
+# the density on the median days, both as drawn in the figure
+overlap <- sapply(bike_covariates, function(j){
+  d <- lapply(hours_group, function(h) unit_density(h[[j]], bw.nrd0(unlist(lapply(hours_group, `[[`, j)))))
+  mean(pmin(d$median$y, d$hardest$y))
+})
+
+cap_bike_dep <- sprintf("The anchor regularization weakens the dependence of the forest on the humidity and reverses its dependence on the wind speed, which is small. The lines show the centred partial dependence of the random forest and of the Anchor Forest with &gamma; = %s on each covariate, averaged over 500 hours. The covariates are scaled to the unit interval in the data. At the bottom of each panel are the densities of the covariate over the hours of two groups of days, the %d days around the median of the out-of-environment error of the random forest and the %d days with its largest error. Each panel has its own vertical axis, and the axis of the wind speed spans %d%% of the axis of the humidity.",
+                        num(gamma_best[["forest"]], 2), sum(day_group$median), sum(day_group$hardest),
+                        round(100 * dep_span[["windspeed"]] / dep_span[["hum"]]))
+```
+
+```{r bike-checks, include = FALSE}
+# The sentences of this study state directions. The page is not built if the results change one of them.
+dep_wind <- lapply(refit, function(f) f$dependence$windspeed)
+stopifnot(
+  "the two runs do not share the grid of gamma and the linear model" =
+    all(sapply(bike_sizes, function(r) isTRUE(all.equal(r$gamma_forest, gamma_forest)) &&
+                                       isTRUE(all.equal(r$linear, bike_results$linear)))),
+  "the forest of the article no longer has the smaller trees" =
+    max(bike_results$leaves) < min(bike_sizes$min300$leaves),
+  "the forests on all days are not the random forest and the forest with the best gamma" =
+    isTRUE(all.equal(sapply(refit, function(f) f$gamma), c(1, gamma_forest[best[["forest"]]]))),
+  "the forest is no longer below the linear model at gamma 1" =
+    below$top[one["forest"]] && below$med[one["forest"]],
+  "a forest is no longer below the linear model for the smallest gamma" =
+    all(sapply(below, function(b) b[1])),
+  "the forest is no longer below the linear model on the hardest days for every gamma up to 20" =
+    up_to$top > 20,
+  "the forest no longer improves on the whole path of the linear model for some gamma" =
+    length(both) > 0 && all(diff(both) == 1),
+  "the best gamma of a model is no longer above one" =
+    all(c(gamma_seq[best["linear"]], gamma_forest[best[c("forest", "min300")]]) > 1),
+  "the minimum of the 99.5% quantile of the forest is now sharply determined" =
+    sum(flat) > 1,
+  "the median of the forest no longer rises from gamma 1 to the best gamma" =
+    med$forest[best["forest"]] > med$forest[one["forest"]],
+  "a large gamma no longer raises the error of the forest again" =
+    top$forest[last] > min(top$forest) + 2 && med$forest[last] > med$forest[one["forest"]],
+  "the smaller trees no longer have the lower 99.5% quantile for most values of gamma" =
+    mean(smaller) > 0.75 && smaller[one["forest"]] && min(top$forest) < min(top$min300),
+  "the dependence on the humidity is no longer weaker under the regularization" =
+    abs(bike_slope["hum", 2]) < abs(bike_slope["hum", 1]) &&
+    abs(bike_beta["hum", k_anchor]) < abs(bike_beta["hum", k_ls]),
+  "the dependence on the wind speed no longer changes its sign" =
+    bike_slope["windspeed", 1] > 0 && bike_slope["windspeed", 2] < 0 &&
+    bike_beta["windspeed", k_ls] > 0 && bike_beta["windspeed", k_anchor] < 0,
+  "the forest no longer changes less than the linear model" =
+    abs(diff(bike_slope["hum", ])) < abs(bike_beta["hum", k_anchor] - bike_beta["hum", k_ls]) &&
+    abs(diff(bike_slope["windspeed", ])) < abs(bike_beta["windspeed", k_anchor] - bike_beta["windspeed", k_ls]),
+  "the forests are no longer lowest for calm and for windy hours" =
+    dep_wind[[1]]$y[1] == min(dep_wind[[1]]$y) && dep_wind[[2]]$y[nrow(dep_wind[[2]])] == min(dep_wind[[2]]$y),
+  "the dependence on the wind speed is no longer small" =
+    dep_span[["windspeed"]] < 0.2 * dep_span[["hum"]],
+  "the densities of a covariate on the hardest days and on the median days no longer overlap" =
+    min(overlap) > 0.7
 )
 ```
 
-In the same spirit as the spectral objective, we can use this software also to minimize the anchor loss [@Rothenhausler2021AnchorCausality]. Anchor Regression is a regularized regression method providing robustness against distribution shifts of environments. This is usefull, if one wants to predict optimally in a worst case scenario. An example usecase could be to predict health oucome of a patient based on their medical history where a model is trained on a larger population of patients. Standard regression methods would optimize the population performance, while Anchor Regression would optimize for the worst case scenario, i.e. the patient with the most different medical history.
+The regularization changes the forest in the same direction as the linear model.
 
-Here, we optimize the Anchor Random Forest using the anchor loss
-$$
-\hat{f}_{anchor} = \text{argmin}_{f' \in \mathcal{F}} \frac{||W(\mathbf{Y} - f'(\mathbf{X}))||_2^2}{n}
-$$
-where $W = W_{\gamma} = I - (1 - \sqrt{\gamma})\Pi_{\mathbf{A}}$ with $\Pi_{\mathbf{A}}$ being the linear projection operator onto $\mathbf{A}$ and $\gamma$ controlling the strength of distributional robustness [@Buhlmann2020InvarianceRobustness]. Another approach would be to boost the anchor loss instead of minimizing it explicitly which provides a much faster approach but also more parameters to choose. Check out [anchorboosting](https://github.com/mlondschien/anchorboosting) [@londschien2025domain] for this apporach. (We want to thank Malte Londschien for all the fruitful discussions about the extension of Anchor Regression to non-linear models.)
-
-Below, we reproduce Figure 4 from [@Rothenhausler2021AnchorCausality] using the Bike-sharing data set [@UCI] and add the Anchor Random Forest to the comparison. The goal is to predict the number of bike rentals based on the weather conditions robustly over different days. So in contrast to standard machine learning, we want to performe well on the most difficult day. This is why we look at the quantiles of the prediction error conditional on the day $\mathbb{E}_{test}[(Y - \hat{f}(X))| \text{day}]$. With stronger regularization (higher $\gamma$), we see upper quantiles of the prediction errors (the more difficult days) decrease, while we lose performance on the easier days.
-
-![](bike.png){width=100%}
-
-Looking at the performance of different quantiles, it seems reasonable to use $\gamma = 2$ to have optimale "worst case performance". Below we show how you could fit an Anchor Random Forest in this case. For that we first load the data from https://archive.ics.uci.edu/dataset/275/bike+sharing+dataset and preprocess it as in [@Rothenhausler2021AnchorCausality].
-
-```{r, eval = FALSE}
-# load data
-dat <- read.csv("hour.csv")
-dframe <- dat[, c("dteday", "yr", "mnth", "holiday", "weekday", "workingday", 
-                  "weathersit", "temp", "atemp", "hum", "windspeed", "cnt")]
-dframe$cnt <- residuals(lm(sqrt(cnt) ~  as.factor(holiday) + as.factor(weekday), 
-                           data = dat))
-```
-
-To have an out-of-environment performance estimate, we group the days into five groups and estimate the Random Forest while leaving one group out for testing.
-
-```{r, eval = FALSE}
-# group days in five groups
-number_days <- length(unique(dframe$dteday))
-env <- rep(0, nrow(dframe))
-folds <- 5
-for(i in 1:folds){
-  selected_days <- unique(dframe$dteday)[
-    ceiling((i-1)*number_days/folds+1):ceiling(i*number_days/folds)]
-  env[dframe$dteday %in% selected_days] <- i
+```{r bike-dep-plot, echo = FALSE, fig.asp = 0.85, fig.cap = cap_bike_dep, fig.alt = "Four panels with the centred partial dependence of the random forest and the Anchor Forest on the temperature, the feeling temperature, the humidity and the wind speed, and at the bottom of each panel the densities of the covariate on the median days and on the hardest days."}
+par(mfrow = c(2, 2), mar = c(4.2, 4.4, 1.2, 1), cex = 1)
+for(j in bike_covariates){
+  d <- lapply(refit, function(f) f$dependence[[j]])
+  y <- lapply(d, function(dk) dk$y - mean(dk$y))
+  xlim <- range(d[[1]]$x)
+  span <- diff(range(y))
+  # the densities take the lower part of the panel, below the curves
+  panel(xlim, range(y) + c(-0.42, 0.08) * span, bike_labels[[j]],
+        if(j %in% bike_covariates[c(1, 3)]) "Centred partial dependence" else "",
+        from = min(unlist(y)) - 0.08 * span)
+  dens <- lapply(hours_group, function(h) unit_density(h[[j]], bw.nrd0(unlist(lapply(hours_group, `[[`, j)))))
+  dens <- lapply(dens, function(dk) dk[dk$x >= xlim[1] & dk$x <= xlim[2], ])
+  height <- 0.3 * span / max(sapply(dens, function(dk) max(dk$y)))
+  with(dens$median, polygon(c(x[1], x, x[length(x)]), par("usr")[3] + height * c(0, y, 0),
+                            col = col_days["median"], border = NA))
+  with(dens$hardest, lines(x, par("usr")[3] + height * y, col = col_days["hardest"], lwd = 1.8))
+  lines(d[[1]]$x, y[[1]], col = col_model["forest"], lwd = 3, lty = 2)
+  lines(d[[2]]$x, y[[2]], col = col_model["forest"], lwd = 3)
+  if(j == bike_covariates[1])
+    legend("bottomright", inset = c(0, 0.3),
+           as.expression(list("Random forest", bquote("Anchor Forest, " * gamma == .(num(gamma_best[["forest"]], 2))))),
+           lty = c(2, 1), lwd = 3, col = col_model["forest"], bty = "n", text.col = col_text,
+           cex = 0.9, seg.len = 3)
+  if(j == bike_covariates[2])
+    legend("bottomright", inset = c(0, 0.3), c("median days", "hardest days"), pch = c(15, NA), pt.cex = 1.8,
+           lty = c(NA, 1), lwd = c(NA, 1.8), col = col_days, bty = "n", text.col = col_text, cex = 0.9)
 }
-env <- as.factor(env)
 ```
 
-We create the anchor by encoding the different days as dummy variables.
-
-```{r, eval = FALSE}
-# Anchor variable days
-anchor <- model.matrix( ~ dteday - 1, data = dframe)
+```{r bike-dep-table, echo = FALSE}
+gamma_label <- function(gamma){
+  ifelse(gamma < 1e-6, "$\\gamma \\to 0$", ifelse(gamma > 1e6, "$\\gamma \\to \\infty$",
+         sprintf("$\\gamma = %s$", ifelse(gamma == 1, "1", num(gamma, 2)))))
+}
+knitr::kable(data.frame(bike_labels[bike_covariates], bike_slope, bike_beta), digits = 2, row.names = FALSE,
+             align = paste0("l", strrep("r", ncol(bike_slope) + ncol(bike_beta))),
+             col.names = c("Covariate", paste("Forest,", gamma_label(sapply(refit, function(f) f$gamma))),
+                           paste("Linear,", gamma_label(bike_results$gamma_beta))),
+             caption = sprintf("The Anchor Forest and linear anchor regression change in the same direction. The columns of the forests are the slope of a line through the partial dependence, and the columns of the linear model are its coefficients. The limits of the linear model are the regression within the days, for $\\gamma \\to 0$, and the regression between the days, for $\\gamma \\to \\infty$."))
 ```
 
-Estimation of Anchor Random forest with $\gamma = 2$. Here we use `env` as an encoding of the five groups and estimate 100 trees for each of the left out environment.
+In the linear model the coefficient of the humidity shrinks from `r num(bike_beta["hum", k_ls], 2)` for least squares to `r num(bike_beta["hum", k_anchor], 2)` for $\gamma = `r num(gamma_best[["linear"]], 2)`$, and the coefficient of the wind speed changes its sign, from `r num(bike_beta["windspeed", k_ls], 2)` to `r num(bike_beta["windspeed", k_anchor], 2)`.
+The forest follows both changes to a smaller extent.
+A line through its partial dependence on the humidity has a slope of `r num(bike_slope["hum", 1], 2)` for the random forest and of `r num(bike_slope["hum", 2], 2)` for the Anchor Forest.
+For the wind speed the slope changes from `r num(bike_slope["windspeed", 1], 2)` to `r num(bike_slope["windspeed", 2], 2)`.
+The partial dependence of the random forest is lowest for calm hours, and that of the Anchor Forest for the windiest hours.
+The wind speed has little weight in the small trees.
+The partial dependence on it varies by `r num(bike_range["windspeed", 1], 2)` and `r num(bike_range["windspeed", 2], 2)` in the two forests, against `r num(bike_range["hum", 1], 2)` and `r num(bike_range["hum", 2], 2)` for the humidity.
 
-```{r, eval = FALSE}
+The hardest days are not days with unusual weather.
+For every covariate, the density over the hours of the hardest days and the density over the hours of the median days, both at the bottom of the panels, share at least `r floor(100 * min(overlap))`% of their area.
+
+## Simulated patients
+
+The second study is a simulation of the patient example.
+The truth is known, the code runs when this page is built, and new patients can be made more extreme than the patients in the training data.
+The study asks which patients gain and which lose from the regularization, what happens to patients beyond the range of the training data, and which covariates the Anchor Forest relies on.
+The regularization moves error from the patients that are hardest to predict to the patients that are easiest to predict, and it hardly changes the mean error.
+Beyond the range of the training patients a forest cannot follow, and linear anchor regression predicts better.
+The Anchor Forest relies more on the covariate that carries the information on the patient than the random forest does.
+
+**Data.**
+Each of 50 patients has 10 visits.
+A patient has a state $H$ that is constant over the visits and is not observed.
+Every visit gives three covariates.
+The marker $X_1 = H + \varepsilon_1$ measures the state with noise $\varepsilon_1$, the covariate $X_2$ has a nonlinear effect on the outcome, and the covariate $X_3$ has no effect.
+The outcome with noise $\varepsilon_Y$ is
+$$
+Y = 2 \cos(\pi X_2 / 2) + 2 H + \varepsilon_Y.
+$$
+The state $H$ and the covariate $X_2$ are uniform on $[-2, 2]$.
+The noise terms $\varepsilon_1$ and $\varepsilon_Y$ are Gaussian with standard deviations 1 and 0.5, and the covariate $X_3$ is standard Gaussian.
+The anchor is the patient.
+
+The patients differ only in their state.
+In the model of @Rothenhausler2021AnchorCausality the anchor may act on the covariates, on the outcome and on hidden variables, and here it acts on the hidden state alone.
+A shift intervention on the anchor is therefore a shift of the state.
+A new patient is a new value of the state, and a patient who differs strongly from the training patients is a patient with an extreme state.
+
+A model can learn the state only through the marker.
+Least squares shrinks the effect of the marker, because the marker is noisy.
+The residuals of a patient then have a mean that grows with the state, and the patients with an extreme state are the hardest to predict.
+This mean is what the second term of the anchor loss penalizes.
+
+For linear $f$ the guarantee from above takes an explicit form in this model.
+In population, the anchor loss of $f$ with parameter $\gamma$ is the largest expected squared error of $f$ among the patients whose squared state is at most $\gamma$ times the mean squared state under the training distribution, which is $4/3$ [@Rothenhausler2021AnchorCausality, Theorem 1].
+Least squares, which is $\gamma = 1$, thus minimizes the largest expected error among the patients with a state of at most 1.15 in absolute value, $\gamma = 3$ extends this to the whole range of the training patients, and $\gamma = 12$ to states up to 4.
+
+```{r sim-data}
 library(SDModels)
-fit <- SDForest(cnt ~ temp + atemp + hum + windspeed, dframe, gamma = gamma,
-                Q_type = 'no_deconfounding', nTree_leave_out = 100, A = anchor,
-                envs = env, mc.cores = 100, cp = 0)
+
+sim_patients <- function(n_patients, n_visits, state = runif(n_patients, -2, 2)){
+  patient <- rep(seq_len(n_patients), each = n_visits)
+  n <- length(patient)
+  h <- state[patient]
+  x1 <- h + rnorm(n)
+  x2 <- runif(n, -2, 2)
+  x3 <- rnorm(n)
+  y <- 2 * cos(pi * x2 / 2) + 2 * h + rnorm(n, sd = 0.5)
+  data.frame(patient = factor(patient), h, x1, x2, x3, y)
+}
+
+set.seed(11)
+train <- sim_patients(50, 10)
+covariates <- c("x1", "x2", "x3")
 ```
+
+**Methods and evaluation.**
+We fit the Anchor Forest for ten values of $\gamma$, the powers of two from 1/8 to 64.
+The patients are divided into five groups of ten, and every forest grows ten trees without each group.
+The out-of-environment predictions then give every training patient an error from trees that have not seen this patient.
+As in the first study, the error of a patient is the mean squared error over the visits, and we look at its quantiles over the patients.
+
+```{r sim-fit}
+anchor <- model.matrix(~ patient - 1, data = train)
+group <- factor(rep(1:5, each = 100))
+gamma_sim <- 2^(-3:6)
+
+forests <- lapply(gamma_sim, function(gamma){
+  set.seed(1)
+  SDForest(y ~ x1 + x2 + x3, train, A = anchor, gamma = gamma,
+           Q_type = "no_deconfounding", envs = group, nTree_leave_out = 10,
+           verbose = FALSE)
+})
+
+patient_error <- function(y, pred, patient) tapply((y - pred)^2, patient, mean)
+error_ooe <- sapply(forests, function(fit){
+  patient_error(train$y, fit$ooEnv_predictions, train$patient)
+})
+
+# quantiles of the out-of-environment error over the patients, one column per gamma
+probs_sim <- (1:19) / 20
+q_ooe <- apply(error_ooe, 2, quantile, probs = probs_sim)
+# gamma with the smallest 90% quantile of the out-of-environment error
+gamma_hat <- gamma_sim[which.min(q_ooe["90%", ])]
+```
+
+Linear anchor regression is evaluated in the same way.
+It is fitted on four groups of patients and predicts the fifth, on a finer grid of $\gamma$.
+
+```{r sim-linear}
+gamma_linear <- 2^seq(-3, 6, 0.25)
+X_train <- as.matrix(train[, covariates])
+error_ooe_linear <- sapply(gamma_linear, function(gamma){
+  pred <- numeric(nrow(train))
+  for(k in levels(group)){
+    seen <- group != k
+    b <- anchor_lm(X_train[seen, ], train$y[seen], train$patient[seen], gamma)
+    pred[!seen] <- cbind(1, X_train[!seen, ]) %*% b
+  }
+  patient_error(train$y, pred, train$patient)
+})
+q_ooe_linear <- apply(error_ooe_linear, 2, quantile, probs = probs_sim)
+```
+
+In the simulation we can also draw new patients and choose their states.
+We draw one patient for every state on a grid from $-4$ to $4$, which is twice the range of the training patients.
+Each of these patients has 200 visits, so the mean squared error over the visits is close to the expected error of a patient with this state.
+The linear baseline is `anchor_lm()` from above, fitted on all training patients.
+The forest and the linear fit of every $\gamma$ predict the new patients.
+
+```{r sim-new}
+states <- seq(-4, 4, 0.05)
+new <- sim_patients(length(states), 200, state = states)
+error_forest <- sapply(forests, function(fit){
+  patient_error(new$y, predict(fit, new[, covariates]), new$patient)
+})
+beta <- sapply(gamma_sim, function(gamma){
+  anchor_lm(as.matrix(train[, covariates]), train$y, train$patient, gamma)
+})
+error_linear <- apply(beta, 2, function(b){
+  patient_error(new$y, cbind(1, as.matrix(new[, covariates])) %*% b, new$patient)
+})
+```
+
+```{r sim-numbers, include = FALSE}
+k_one <- which(gamma_sim == 1)
+k_hat <- which(gamma_sim == gamma_hat)
+k_last <- length(gamma_sim)
+# the gamma with the smallest 90% quantile of the linear model, and the values of gamma from 0.5
+# to the gamma of the forest, over which this quantile changes little
+l_hat <- which.min(q_ooe_linear["90%", ])
+l_flat <- gamma_linear >= 0.5 & gamma_linear <= gamma_hat
+# the 10% and the 90% quantile of a model at one gamma, and their distance
+spread <- function(q, k) unname(diff(q[c("10%", "90%"), k]))
+
+# the states of the training patients, those with an extreme state and those with a state near zero,
+# and the mean out-of-environment residual of every training patient under the random forest
+state_train <- tapply(train$h, train$patient, mean)
+extreme_train <- abs(state_train) >= 1.5
+centre_train <- abs(state_train) <= 0.5
+residual_one <- tapply(train$y - forests[[k_one]]$ooEnv_predictions, train$patient, mean)
+
+# groups of the new patients by the absolute value of the state, four within the range of the training
+# patients and two beyond it, and the mean error of every group, one row per group and one column per gamma
+inside <- abs(states) <= 2
+bins <- cut(abs(states), c(0, 0.5, 1, 1.5, 2, 3, 4), include.lowest = TRUE)
+label_bins <- c("0 to 0.5", "0.5 to 1", "1 to 1.5", "1.5 to 2", "2 to 3", "3 to 4")
+error_bins <- list(linear = apply(error_linear, 2, tapply, bins, mean),
+                   forest = apply(error_forest, 2, tapply, bins, mean))
+# the rows of the states near zero, of the extreme states within the range and of the states beyond 3
+centre <- 1
+extreme <- 4
+beyond <- 6
+# the gamma with the smallest error of every group, and the smallest and largest error of the
+# groups within the range at one gamma
+best_bins <- lapply(error_bins, function(e) apply(e, 1, which.min))
+range_within <- function(model, k) range(error_bins[[model]][1:4, k])
+
+cap_sim_fan <- sprintf("A moderate &gamma; narrows the spread of the out-of-environment error over the patients. Compared with a small &gamma;, the error of the patients that are hardest to predict is lower and the error of the patients that are easiest to predict is higher, and the 90%% quantile of the forest is smallest at &gamma; = %s. Each grey line is one quantile of the mean squared error of a training patient, predicted without the group of the patient, from the 5%% quantile to the 95%% quantile. The dark line is the 90%% quantile with a circle at its minimum, and the coloured line is the median. The vertical line marks &gamma; = 1.", gamma_hat)
+```
+
+```{r sim-checks, include = FALSE}
+# The sentences on the next two figures state directions. The page is not built if the results change one of them.
+stopifnot(
+  "the 90% quantile of the forest no longer falls up to its best gamma and rises after it" =
+    q_ooe["90%", 1] > q_ooe["90%", k_one] && q_ooe["90%", k_one] > q_ooe["90%", k_hat] &&
+    k_hat > k_one && k_hat < k_last && q_ooe["90%", k_last] > q_ooe["90%", k_hat],
+  "the 10% quantile of the forest no longer rises with gamma" =
+    q_ooe["10%", 1] < q_ooe["10%", k_one] && q_ooe["10%", k_one] < q_ooe["10%", k_hat],
+  "the spread of the error no longer narrows up to the gamma of the forest" =
+    spread(q_ooe, k_hat) < spread(q_ooe, 1) &&
+    spread(q_ooe_linear, which(gamma_linear == gamma_hat)) < spread(q_ooe_linear, 1),
+  "the best gamma of the linear model is no longer between 0.5 and the gamma of the forest" =
+    l_flat[l_hat],
+  "the training patients with an extreme state no longer have the larger error, which the regularization lowers" =
+    mean(error_ooe[extreme_train, k_one]) > mean(error_ooe[centre_train, k_one]) &&
+    mean(error_ooe[extreme_train, k_hat]) < mean(error_ooe[extreme_train, k_one]) &&
+    mean(error_ooe[centre_train, k_hat]) > mean(error_ooe[centre_train, k_one]) &&
+    cor(residual_one, state_train) > 0.8,
+  "the errors of the groups of new patients within the range no longer move together along gamma" =
+    all(sapply(c("linear", "forest"), function(m){
+      spread_groups <- sapply(c(k_last, k_one, 1), function(k) diff(range_within(m, k)))
+      !is.unsorted(spread_groups, strictly = TRUE)
+    })),
+  "the regularization no longer lowers the error of the extreme states and raises it near zero" =
+    all(sapply(error_bins, function(e){
+      e[extreme, k_hat] < e[extreme, k_one] && e[centre, k_hat] > e[centre, k_one]
+    })),
+  "the mean error of the two forests within the range now differs by more than a tenth" =
+    abs(mean(error_forest[inside, k_hat]) / mean(error_forest[inside, k_one]) - 1) < 0.1,
+  "the gamma with the smallest error no longer grows with the state" =
+    !is.unsorted(best_bins$linear) && !is.unsorted(best_bins$forest) &&
+    best_bins$linear[beyond] > best_bins$linear[centre] && best_bins$forest[beyond] > best_bins$forest[centre],
+  "for states above 3 the error of the forest is no longer far above that of the linear model from gamma = 1 on" =
+    all(error_bins$forest[beyond, k_one:k_last] > 1.5 * error_bins$linear[beyond, k_one:k_last]),
+  "beyond the range linear anchor regression no longer predicts better than the forest with the same gamma" =
+    all(error_bins$forest[5:6, k_hat] > error_bins$linear[5:6, k_hat]) &&
+    all(colMeans(error_forest[!inside, k_one:k_last]) > colMeans(error_linear[!inside, k_one:k_last]))
+)
+```
+
+**Results.**
+The figure shows the quantiles of the out-of-environment error over the 50 training patients.
+These numbers are computed from the training data alone and are what one has in an application.
+
+```{r sim-fan, echo = FALSE, fig.asp = 0.5, fig.cap = cap_sim_fan, fig.alt = "Two panels with the quantiles over the training patients of the out-of-environment mean squared error against gamma on a logarithmic axis, one for linear anchor regression and one for the Anchor Forest."}
+par(mfrow = c(1, 2), mar = c(4.2, 4.4, 2.4, 1))
+q_sim <- list(linear = q_ooe_linear, forest = q_ooe)
+gamma_model <- list(linear = gamma_linear, forest = gamma_sim)
+ylim <- c(0, 1.08 * max(q_ooe, q_ooe_linear))
+for(model in c("linear", "forest")){
+  panel(range(gamma_sim), ylim, expression(gamma), "Mean squared error of a patient",
+        main = name_model[model], log = "x", at = c(0.25, 1, 4, 16, 64))
+  matlines(gamma_model[[model]], t(q_sim[[model]]), lty = 1, lwd = 0.8, col = grey(0.35, 0.6))
+  abline(v = 1, col = col_axis, lwd = 1)
+  lines(gamma_model[[model]], q_sim[[model]]["90%", ], col = col_text, lwd = 2)
+  lines(gamma_model[[model]], q_sim[[model]]["50%", ], col = col_model[model], lwd = 3)
+  k <- which.min(q_sim[[model]]["90%", ])
+  points(gamma_model[[model]][k], q_sim[[model]]["90%", k], pch = 21, bg = "white", col = col_text,
+         lwd = 2, cex = 1.3)
+  if(model == "linear")
+    legend("topright", c("quantiles, 5% to 95%", "90% quantile", "median"), lty = 1, lwd = c(1, 2, 3),
+           col = c(grey(0.35), col_text, col_model[model]), bty = "n", text.col = col_text, cex = 0.9)
+}
+```
+
+Raising $\gamma$ from its smallest value to a moderate one narrows the spread of the error over the patients, for the linear model and for the forest.
+For the forest the 90% quantile falls from `r num(q_ooe["90%", 1], 2)` at the smallest $\gamma$ to `r num(q_ooe["90%", k_one], 2)` at $\gamma = 1$ and to `r num(q_ooe["90%", k_hat], 2)` at $\gamma = `r gamma_hat`$, and the 10% quantile rises from `r num(q_ooe["10%", 1], 2)` to `r num(q_ooe["10%", k_one], 2)` and `r num(q_ooe["10%", k_hat], 2)`.
+For larger $\gamma$ the 90% quantile rises again, to `r num(q_ooe["90%", k_last], 2)` at the largest $\gamma$.
+The 90% quantile is smallest at $\gamma = `r gamma_hat`$, and we use this value for the Anchor Forest in the remainder of the study.
+With 50 patients these quantiles are noisy, and the chosen $\gamma$ can change with the data.
+For the linear model the 90% quantile is smallest at $\gamma = `r num(gamma_linear[l_hat], 2)`$ and stays between `r num(min(q_ooe_linear["90%", l_flat]), 2)` and `r num(max(q_ooe_linear["90%", l_flat]), 2)` from $\gamma = 0.5$ to $\gamma = `r gamma_hat`$.
+The linear baseline below uses the $\gamma$ of the forest.
+
+In the simulation we know what makes a patient hard to predict.
+It is the state of the patient.
+For the `r sum(extreme_train)` training patients with a state of at least 1.5 in absolute value, the out-of-environment error of the random forest, the forest with $\gamma = 1$, has a mean of `r num(mean(error_ooe[extreme_train, k_one]), 2)`, against `r num(mean(error_ooe[centre_train, k_one]), 2)` for the `r sum(centre_train)` patients with a state of at most 0.5.
+With $\gamma = `r gamma_hat`$ these means are `r num(mean(error_ooe[extreme_train, k_hat]), 2)` and `r num(mean(error_ooe[centre_train, k_hat]), 2)`.
+The mean out-of-environment residual of a training patient under the random forest has a correlation of `r num(cor(residual_one, state_train), 2)` with its state.
+A training patient has only 10 visits, so its error is noisy.
+The new patients have 200 visits and states that we choose, and they show the same change with less noise.
+
+```{r sim-state, echo = FALSE, fig.asp = 0.5, fig.cap = cap_sim, fig.alt = "Two panels with the mean squared error of new patients against gamma on logarithmic axes, one line per group of states, for linear anchor regression and for the Anchor Forest."}
+par(mfrow = c(1, 2), mar = c(4.2, 4.4, 2.4, 1))
+# one shade per group of states, from light for the states near zero to dark for the extreme states
+shade <- list(linear = colorRampPalette(c("#f7b592", col_model[["linear"]], "#7a2f08"))(6),
+              forest = colorRampPalette(c("#9cc4f3", col_model[["forest"]], "#0b3566"))(6))
+ylim <- range(unlist(error_bins)) * c(0.85, 1.6)
+for(model in c("linear", "forest")){
+  panel(c(2^-5, 64), ylim, expression(gamma), "Mean squared error of new patients",
+        main = name_model[model], log = "xy", at = c(0.25, 1, 4, 16, 64))
+  abline(v = 1, col = col_axis, lwd = 1)
+  e <- error_bins[[model]]
+  for(g in seq_len(nrow(e)))
+    lines(gamma_sim, e[g, ], col = shade[[model]][g], lwd = 2.6, lty = if(g > 4) 2 else 1)
+  best <- best_bins[[model]]
+  points(gamma_sim[best], e[cbind(seq_len(nrow(e)), best)], pch = 21, bg = "white",
+         col = shade[[model]], lwd = 2, cex = 1.15)
+  text(gamma_sim[1], c(e[, 1], 1.4 * max(e[, 1])), c(label_bins, "|state|"), pos = 2, offset = 0.4,
+       col = c(rep(col_text, 6), col_axis), cex = 0.82)
+  if(model == "linear")
+    legend("bottomright", c("within the range", "beyond the range", "smallest error"),
+           lty = c(1, 2, NA), pch = c(NA, NA, 21), pt.bg = "white", pt.lwd = 2, pt.cex = 1.15, lwd = 2.6,
+           col = shade$linear[c(3, 6, 3)], bty = "n", text.col = col_text, cex = 0.82, seg.len = 2)
+}
+```
+
+The anchor regularization moves error from the patients with an extreme state to the patients with a state near zero.
+At the smallest $\gamma$ the error of the forest ranges from `r num(range_within("forest", 1)[1], 2)` to `r num(range_within("forest", 1)[2], 2)` over the four groups within the range of the training patients, and at the largest $\gamma$ from `r num(range_within("forest", k_last)[1], 2)` to `r num(range_within("forest", k_last)[2], 2)`.
+For new patients with a state between 1.5 and 2 in absolute value, the Anchor Forest with $\gamma = `r gamma_hat`$ has a mean squared error of `r num(error_bins$forest[extreme, k_hat], 2)`, against `r num(error_bins$forest[extreme, k_one], 2)` for the random forest.
+For patients with a state of at most 0.5 in absolute value, it has `r num(error_bins$forest[centre, k_hat], 2)` against `r num(error_bins$forest[centre, k_one], 2)`.
+Averaged over the range of the training patients, the error of the Anchor Forest is `r num(mean(error_forest[inside, k_hat]), 2)` and that of the random forest `r num(mean(error_forest[inside, k_one]), 2)`, so the regularization redistributes the error and hardly changes its mean.
+The $\gamma$ with the smallest error grows with the state of the group, for the linear model as the guarantee from above implies, and for the forest as well.
+
+Within this range the forest also improves on the linear model, which cannot fit the effect of $X_2$.
+Linear anchor regression with the same $\gamma$ has an average error of `r num(mean(error_linear[inside, k_hat]), 2)`.
+
+Beyond the range of the training patients the picture changes.
+For states above 3 in absolute value, the error of the Anchor Forest is `r num(error_bins$forest[beyond, k_hat], 2)`.
+This is lower than the `r num(error_bins$forest[beyond, k_one], 2)` of the random forest and much higher than the `r num(error_bins$linear[beyond, k_hat], 2)` of linear anchor regression.
+The reason shows in how the forests depend on the covariates.
+
+**Importance and dependence.**
+As in the first study, we compute the importance and the partial dependence for the random forest and for the Anchor Forest.
+The partial dependence is averaged over 500 visits of the new patients.
+
+```{r sim-dependence}
+rf <- forests[[which(gamma_sim == 1)]]
+af <- forests[[which(gamma_sim == gamma_hat)]]
+
+# share of each covariate in the importance of a forest
+importance <- sapply(list(rf, af), function(fit) fit$var_importance / sum(fit$var_importance))
+
+set.seed(1)
+visits <- new[sample(nrow(new), 500), ]
+dependence <- lapply(c("x1", "x2"), function(j){
+  lapply(list(rf, af), function(fit){
+    partDependence(fit, j, X = visits[, covariates], verbose = FALSE)
+  })
+})
+```
+
+```{r sim-importance, echo = FALSE}
+knitr::kable(data.frame(c("$X_1$, the marker", "$X_2$, nonlinear effect", "$X_3$, no effect"), importance),
+             digits = 2, align = "lrr", row.names = FALSE,
+             col.names = c("Covariate", "Random forest", sprintf("Anchor Forest, $\\gamma = %s$", gamma_hat)),
+             caption = "The anchor regularization moves importance to the marker. The table shows the share of each covariate in the total importance of a forest.")
+```
+
+```{r sim-dep-numbers, include = FALSE}
+# centred curves, and the slope of the dependence on the marker over the range of the states
+centred <- function(d) d$preds_mean - mean(d$preds_mean)
+slope <- sapply(dependence[[1]], function(d){
+  coef(lm(centred(d) ~ d$x_seq, subset = abs(d$x_seq) <= 2))[2]
+})
+size <- sapply(dependence[[2]], function(d) diff(range(d$preds_mean)))
+
+# the mean of the outcome given the marker among the training patients, up to the effect of X2
+mean_given_marker <- function(x){
+  2 * (x + (dnorm(-2 - x) - dnorm(2 - x)) / (pnorm(2 - x) - pnorm(-2 - x)))
+}
+
+# The sentences on the importance and on the dependence state directions as well.
+stopifnot(
+  "the Anchor Forest no longer has the larger share of the marker in the importance" =
+    importance[1, 2] > importance[1, 1],
+  "the Anchor Forest no longer depends more steeply on the marker, or a slope is no longer below 2" =
+    slope[2] > slope[1] && all(slope < 2),
+  "a forest no longer shrinks the effect of the second covariate" =
+    all(size < 4)
+)
+```
+
+```{r sim-dep-plot, echo = FALSE, fig.asp = 0.52, fig.cap = cap_dep, fig.alt = "Two panels with the centred partial dependence of the random forest and the Anchor Forest on the marker and on the covariate with the nonlinear effect, together with the true curves."}
+par(mfrow = c(1, 2), mar = c(4.2, 4.4, 5.6, 1))
+col_truth <- grey(0.45)
+for(j in 1:2){
+  d <- dependence[[j]]
+  x <- d[[1]]$x_seq
+  panel(range(x), if(j == 1) c(-6, 6) else c(-3, 3),
+        if(j == 1) expression("Marker " * X[1]) else expression("Covariate " * X[2]),
+        "Centred partial dependence")
+  rug(train[[c("x1", "x2")[j]]], ticksize = 0.03, col = grey(0.35, 0.5), quiet = TRUE)
+  if(j == 1){
+    lines(x, 2 * x, col = col_truth, lwd = 1.5)
+    lines(x, mean_given_marker(x), col = col_truth, lwd = 1.5, lty = 3)
+  }else{
+    lines(x, 2 * cos(pi * x / 2), col = col_truth, lwd = 1.5)
+  }
+  lines(x, centred(d[[1]]), col = col_model["forest"], lwd = 3, lty = 2)
+  lines(x, centred(d[[2]]), col = col_model["forest"], lwd = 3)
+  # the legend sits above the panel
+  labels <- list("Random forest", bquote("Anchor Forest, " * gamma == .(gamma_hat)),
+                 c("effect of the state", "true effect")[j], "mean of the outcome given the marker")
+  rows <- if(j == 1) 1:4 else 1:3
+  legend(par("usr")[1], par("usr")[4], as.expression(labels[rows]), yjust = 0, xpd = NA,
+         lty = c(2, 1, 1, 3)[rows], lwd = c(3, 3, 1.5, 1.5)[rows], bty = "n", cex = 0.85,
+         col = c(col_model[c("forest", "forest")], col_truth, col_truth)[rows],
+         text.col = col_text, seg.len = 3)
+}
+```
+
+The regularization moves importance to the marker, which carries the information on the patient.
+The share of $X_1$ is `r num(importance[1, 1], 2)` for the random forest and `r num(importance[1, 2], 2)` for the Anchor Forest.
+
+The dependence on the marker explains what the regularization does.
+The state changes the outcome by 2 per unit.
+The mean of the outcome given the marker is flatter, because the marker is noisy, and a random forest estimates this mean.
+A patient with an extreme state is then predicted too close to the centre.
+The Anchor Forest is steeper.
+Over the range of the states, from $-2$ to $2$, the partial dependence has a slope of `r num(slope[1], 2)` for the random forest and of `r num(slope[2], 2)` for the Anchor Forest, and the linear models have the coefficients `r num(beta[2, k_one], 2)` and `r num(beta[2, k_hat], 2)`.
+
+The dependence also shows the role of the support.
+Towards the ends of the training data both forests level off, since no training patient has a state beyond 2 in absolute value and a larger marker carries little further information.
+A new patient with a state beyond this range has a marker in the flat region, so a forest cannot follow the state, whereas a linear model extrapolates.
+The protection of the Anchor Forest is therefore limited to shifts that keep the covariates within the support of the training data.
+
+Both forests recover the shape of the effect of $X_2$ and shrink its size.
+The true effect has a range of 4, and the partial dependence has a range of `r num(size[1], 2)` for the random forest and of `r num(size[2], 2)` for the Anchor Forest.
+The functions `regPath()` and `stabilitySelection()` work on an Anchor Forest as on every other `SDForest`.
+
+## Related approaches
+
+Anchor boosting minimizes the same loss by gradient boosting [@Buhlmann2020InvarianceRobustness].
+@londschien2025domain implement it with boosted trees in the package [anchorboosting](https://github.com/mlondschien/anchorboosting) and apply it to data from nine intensive care databases.
+Boosting is much faster than growing a forest on the anchor loss, and it has more tuning parameters.
+
+## How to cite
+
+To refer to the Anchor Forest, cite this article together with the article on Spectrally Deconfounded Random Forests [@ulmer2025spectrallydeconfoundedrandomforests], which describes the tree algorithm and is the reference of the package for `SDForest()`.
+
+```{r cite, echo = FALSE, comment = ""}
+cat(sprintf("@misc{ulmer_anchorforest,
+  author = {Markus Ulmer},
+  title  = {Nonlinear anchor regression with random forests},
+  year   = {%s},
+  note   = {Article of the R package SDModels, version %s},
+  url    = {https://markus-ulmer.ch/SDModels/articles/AnchorForest.html}
+}
+
+@article{ulmer_sdforest,
+  author  = {Markus Ulmer and Cyrill Scheidegger and Peter B{\\\"u}hlmann},
+  title   = {Spectrally Deconfounded Random Forests},
+  journal = {Journal of Computational and Graphical Statistics},
+  year    = {2026},
+  volume  = {35},
+  number  = {2},
+  pages   = {758--768},
+  doi     = {10.1080/10618600.2025.2569602}
+}", format(Sys.Date(), "%Y"), packageVersion("SDModels")))
+```
+
+## Acknowledgements
+
+We thank Malte Londschien for the discussions about the extension of anchor regression to nonlinear models.
+
+## References
