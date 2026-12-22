@@ -2,7 +2,7 @@
 
 ## Improvements
 
-* An anchor that is the dummy coding of one factor, with one column per group and exactly one 1 in every row, is projected by group means and no longer by a QR decomposition of `A`. `SDTree()` and `SDForest()` are much faster with such an anchor, and the fitted trees are the same up to rounding. On the bike sharing data of the article on the Anchor Forest, with 731 days as groups, a forest is fitted about 30 times faster.
+* An anchor that is the dummy coding of one factor, with one column per group and exactly one 1 in every row, is projected by group means and no longer by a QR decomposition of `A`. `SDTree()` and `SDForest()` are much faster with such an anchor. The loss of every split is the same up to rounding, so the trees are the same unless two splits tie. On the bike sharing data of the article on the Anchor Forest, with 731 days as groups, a forest is fitted about 30 times faster.
 
 ## Bug fixes
 
